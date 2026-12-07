@@ -30,7 +30,7 @@ use crate::{
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const FIREWALL_ALLOW_RULE: &str = "remote-control-allow";
-const CLASH_DIRECT_RULE: &str = "PROCESS-NAME,remote-control.exe,DIRECT";
+const CLASH_DIRECT_RULE: &str = "PROCESS-NAME,Desync.exe,DIRECT";
 const CAPTIVE_PORTAL_URL: &str = "http://captive.apple.com/hotspot-detect.html";
 
 #[derive(Clone, Debug)]
@@ -1815,8 +1815,8 @@ fn build_report(
         };
         let guidance = if fake_ip.is_some() {
             tr(
-                "中转域名已命中 Fake-IP，会导致 UDP 穿透与中转流量强制走代理。请在代理软件中为 remote-control.exe 添加直连规则，并将 *.relay.n0.iroh.link（及自建中转域名）加入 fake-ip-filter。",
-                "Relay domains resolved to Fake-IP, forcing P2P/relay traffic through the proxy. Exclude remote-control.exe and add *.relay.n0.iroh.link (and your private relay domain) to fake-ip-filter.",
+                "中转域名已命中 Fake-IP，会导致 UDP 穿透与中转流量强制走代理。请在代理软件中为 Desync.exe 添加直连规则，并将 *.relay.n0.iroh.link（及自建中转域名）加入 fake-ip-filter。",
+                "Relay domains resolved to Fake-IP, forcing P2P/relay traffic through the proxy. Exclude Desync.exe and add *.relay.n0.iroh.link (and your private relay domain) to fake-ip-filter.",
             )
         } else {
             tr(
@@ -2226,8 +2226,8 @@ fn build_report(
                     format!("出网 IPv6 经过虚拟网卡 {tun_name}（{src}），非本机公网地址")
                 },
                 guidance: tr(
-                    "本机代理软件开启了 TUN IPv6 接管，会导致 IPv6 直连握手失败，程序已自动回退到 IPv4。如需恢复 IPv6 直连，可在代理软件中关闭 TUN 的 IPv6，或为 remote-control.exe 配置直连规则。",
-                    "Your proxy TUN adapter hijacks IPv6 routing, which breaks direct IPv6 handshakes, so IPv6 was disabled automatically. Disable IPv6 in TUN settings or exclude remote-control.exe to restore IPv6 direct.",
+                    "本机代理软件开启了 TUN IPv6 接管，会导致 IPv6 直连握手失败，程序已自动回退到 IPv4。如需恢复 IPv6 直连，可在代理软件中关闭 TUN 的 IPv6，或为 Desync.exe 配置直连规则。",
+                    "Your proxy TUN adapter hijacks IPv6 routing, which breaks direct IPv6 handshakes, so IPv6 was disabled automatically. Disable IPv6 in TUN settings or exclude Desync.exe to restore IPv6 direct.",
                 )
                 .into(),
                 actions: vec![FixAction::CopyText {
