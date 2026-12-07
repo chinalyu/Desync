@@ -13,9 +13,6 @@
 | **Windows (x64)** | [Desync.exe](./Desync.exe) | 22.97 MB | `c87ac01fa7582cf51e16303deced92d37cfb3b2680b8ca3ec8569107756aa601` | [下载 Desync.exe](https://github.com/chinalyu/Desync/raw/main/Desync.exe) |
 | **Android (arm64-v8a)** | [Desync.apk](./Desync.apk) | 7.10 MB | `4fb640816f6ba9556d3203efc5712327cf550e2d07100f74e17da2bc234c5e11` | [下载 Desync.apk](https://github.com/chinalyu/Desync/raw/main/Desync.apk) |
 
-> **备用高速下载源**：
-> - 香港节点：`http://lyu6666.duckdns.org:8080/Desync.exe` / `http://lyu6666.duckdns.org:8080/Desync.apk`
-> - 局域网 NAS：`http://192.168.100.187:8088/Desync.exe` / `http://192.168.100.187:8088/Desync.apk`
 
 ---
 
