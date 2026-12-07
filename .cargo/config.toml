@@ -1,2 +1,2 @@
-[target.'cfg(all(target_os = "windows", target_env = "msvc"))']
-rustflags = ["-C", "target-feature=+crt-static"]
+[source.rsproxy-sparse]
+registry = "sparse+https://rsproxy.cn/index/"

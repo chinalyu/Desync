@@ -131,9 +131,11 @@ class AppUpdater(context: Context) {
     }
 
     private fun fetchManifest(): UpdateManifest? {
-        for (url in BuildConfig.UPDATE_MANIFEST_URLS.split(',').map { it.trim() }.filter { it.isNotEmpty() }) {
+        val list = BuildConfig.UPDATE_MANIFEST_URLS.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        for ((idx, url) in list.withIndex()) {
             try {
-                val text = open(url, 8_000).run {
+                val timeoutMs = if (idx == 0) 1_500 else 6_000
+                val text = open(url, timeoutMs).run {
                     try {
                         if (responseCode !in 200..299) throw IllegalStateException("HTTP $responseCode")
                         inputStream.bufferedReader().use { it.readText() }
@@ -146,7 +148,7 @@ class AppUpdater(context: Context) {
                 val root = JSONObject(text)
                 val j = root.optJSONObject("android") ?: throw IllegalStateException("no android entry")
                 val urls = j.getJSONArray("urls").let { a -> List(a.length()) { a.getString(it) } }
-                    .filter { it.startsWith("https://") || it.startsWith("http://127.0.0.1") }
+                    .filter { it.startsWith("https://") || it.startsWith("http://") }
                 if (urls.isEmpty()) throw IllegalStateException("no download url")
                 return UpdateManifest(
                     version = j.optString("version").ifEmpty { root.getString("version") }.trim().removePrefix("v"),

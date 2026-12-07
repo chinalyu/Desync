@@ -134,7 +134,7 @@ impl DoctorReport {
             Level::Info => "[INFO]",
         };
         out.push_str(&format!(
-            "Remote Control {} — {} ({} ms)\n",
+            "Desync {} — {} ({} ms)\n",
             crate::update::APP_VERSION,
             tr("网络诊断报告", "Network Diagnostics"),
             self.elapsed_ms
@@ -1820,8 +1820,8 @@ fn build_report(
             )
         } else {
             tr(
-                "本程序默认绕过系统代理，但 TUN / VPN 网卡可能接管 UDP 穿透与中转流量。请在代理软件中将 remote-control.exe 设为直连（Clash/Mihomo 可点击下方复制规则；v2rayN 请在「设置 → 路由设置」添加进程直连）。若你已配好进程直连且下方直连/中转结果正常，可忽略此提示。",
-                "Remote Control ignores system HTTP proxies, but TUN/VPN adapters may hijack UDP hole-punching and relay traffic. Exclude remote-control.exe in your proxy app. If you already configured process bypass and the results below look good, you can ignore this.",
+                "本程序默认绕过系统代理，但 TUN / VPN 网卡可能接管 UDP 穿透与中转流量。请在代理软件中将 Desync.exe 设为直连（Clash/Mihomo 可点击下方复制规则；v2rayN 请在「设置 → 路由设置」添加进程直连）。若你已配好进程直连且下方直连/中转结果正常，可忽略此提示。",
+                "Desync ignores system HTTP proxies, but TUN/VPN adapters may hijack UDP hole-punching and relay traffic. Exclude Desync.exe in your proxy app. If you already configured process bypass and the results below look good, you can ignore this.",
             )
         };
         items.push(CheckItem {
@@ -1870,7 +1870,7 @@ fn build_report(
             .into(),
             detail: tr(
                 "检测到 Windows 系统代理已开启，本软件默认直连不走系统代理，无需关闭",
-                "Windows system proxy is active; Remote Control bypasses it automatically",
+                "Windows system proxy is active; Desync bypasses it automatically",
             )
             .into(),
             guidance: String::new(),

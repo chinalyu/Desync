@@ -628,7 +628,7 @@ pub fn run(b: Backend, hidden: bool) -> anyhow::Result<()> {
     host::run(
         host::Config {
             // The preview's own title: nothing that looks for the real lobby's window finds it.
-            title: if super::backend::PREVIEW { "Remote Control 预览" } else { "Remote Control" },
+            title: if super::backend::PREVIEW { "Desync 预览" } else { "Desync" },
             // The demo's window, title bar included (it is drawn here).
             inner_size: [940.0, 624.0],
             min_inner_size: [720.0, 496.0],
@@ -2743,7 +2743,7 @@ fn chrome_titlebar(ui: &mut egui::Ui) {
     p.text(
         pos2(bar.left() + 39.0, bar.center().y),
         Align2::LEFT_CENTER,
-        "Remote Control",
+        "Desync",
         FontId::new(12.0, FontFamily::Name(CHROME_LATIN.into())),
         pal().text2,
     );
@@ -4774,7 +4774,7 @@ impl App {
             }
             self.toast(Tone::Ok, tr("已复制同一枚文字连接码（未重复生成）", "Copied the exact same text code"));
         } else if act_copy_img {
-            let caption = tr("Remote Control · 扫码连接", "Remote Control · Scan to Connect");
+            let caption = tr("Desync · 扫码连接", "Desync · Scan to Connect");
             let img = matrix.to_share_image(caption);
             match crate::clipboard::copy_image(self.hwnd, &img) {
                 Ok(()) => {
@@ -6011,9 +6011,9 @@ impl App {
 
         let phase = self.self_update.snapshot();
         let active_session = !self.b.sessions().is_empty() || snap.hosting.is_some() || snap.asking.is_some();
-        let title = format!("Remote Control v{}", crate::update::APP_VERSION);
+        let title = format!("Desync v{}", crate::update::APP_VERSION);
         let desc = match &phase {
-            UpdatePhase::Idle => tr("仅支持手动检查更新，不在后台自动弹窗", "Check for updates manually; never prompts in background").to_string(),
+            UpdatePhase::Idle => tr("优先从飞牛 NAS 检查更新，超时自动切换备用源", "Check updates from fnOS NAS first, with backup fallback").to_string(),
             UpdatePhase::Checking => tr("正在检查更新…", "Checking for updates…").to_string(),
             UpdatePhase::UpToDate => tr("已是最新版本", "You are on the latest version").to_string(),
             UpdatePhase::Available(m) => {

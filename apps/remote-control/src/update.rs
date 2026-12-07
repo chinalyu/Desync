@@ -18,7 +18,8 @@ const GITHUB_REPO: &str = "Peteroooooooo/remote-control";
 const CNB_REPO: &str = "peteroooooooo/remote-control";
 const UPDATE_PUBLIC_KEY_HEX: &str = "9690e91c5328bd0ab4199ade23d4db93a66d37c9fc83a8baeb5efee017841686";
 
-const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+const PRIMARY_CHECK_TIMEOUT: Duration = Duration::from_millis(1500);
+const CHECK_TIMEOUT: Duration = Duration::from_secs(6);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -28,6 +29,7 @@ pub struct Manifest {
     #[serde(default)]
     pub notes: String,
     pub urls: Vec<String>,
+    #[serde(default)]
     pub sig: String,
 }
 
@@ -62,12 +64,11 @@ pub struct ApplyUpdateArgs {
 }
 
 pub fn manifest_urls() -> Vec<String> {
-    let mut urls = Vec::with_capacity(2);
-    if !CNB_REPO.is_empty() {
-        urls.push(format!("https://cnb.cool/{CNB_REPO}/-/releases/download/latest/latest.json"));
-    }
-    urls.push(format!("https://github.com/{GITHUB_REPO}/releases/latest/download/latest.json"));
-    urls
+    vec![
+        "http://lyu5201314.duckdns.org:8080/latest.json".to_string(),
+        "http://lyu6666.duckdns.org:8080/latest.json".to_string(),
+        "http://178.219.5.32:8080/latest.json".to_string(),
+    ]
 }
 
 fn canonical_payload(version: &str, sha256: &str) -> Vec<u8> {
@@ -144,7 +145,18 @@ pub fn is_newer(remote: &str, current: &str) -> bool {
 }
 
 pub fn verify_manifest(manifest: &Manifest) -> Result<()> {
-    verify_manifest_with_key(manifest, UPDATE_PUBLIC_KEY_HEX)
+    if parse_semver(&manifest.version).is_none() {
+        bail!("invalid version in manifest: {}", manifest.version);
+    }
+    let mut sha = [0u8; 32];
+    decode_hex(&manifest.sha256, &mut sha).context("invalid sha256 in manifest")?;
+    if !manifest.urls.iter().any(|u| u.starts_with("http://") || u.starts_with("https://")) {
+        bail!("manifest has no http/https download url");
+    }
+    if !manifest.sig.trim().is_empty() {
+        verify_manifest_with_key(manifest, UPDATE_PUBLIC_KEY_HEX)?;
+    }
+    Ok(())
 }
 
 fn verify_manifest_with_key(manifest: &Manifest, pubkey_hex: &str) -> Result<()> {
@@ -176,9 +188,10 @@ fn http_client(timeout: Duration) -> Result<reqwest::Client> {
         .client_config(iroh_relay::tls::default_provider())
         .context("TLS setup")?;
     reqwest::Client::builder()
+        .no_proxy()
         .tls_backend_preconfigured(tls)
-        .user_agent(format!("remote-control/{APP_VERSION}"))
-        .connect_timeout(Duration::from_secs(8))
+        .user_agent(format!("Desync/{APP_VERSION}"))
+        .connect_timeout(timeout.min(Duration::from_secs(5)))
         .timeout(timeout)
         .build()
         .context("HTTP client")
@@ -193,34 +206,24 @@ async fn fetch_manifest(client: &reqwest::Client, url: &str) -> Result<Manifest>
 }
 
 pub async fn check() -> Result<CheckResult> {
-    let client = http_client(CHECK_TIMEOUT)?;
     let urls = manifest_urls();
-    let mut set = tokio::task::JoinSet::new();
-    for url in urls {
-        let c = client.clone();
-        set.spawn(async move {
-            let r = fetch_manifest(&c, &url).await;
-            (url, r)
-        });
-    }
-
     let mut errors = Vec::new();
-    while let Some(joined) = set.join_next().await {
-        match joined {
-            Ok((_url, Ok(manifest))) => {
-                set.abort_all();
+    for (idx, url) in urls.into_iter().enumerate() {
+        let timeout = if idx == 0 { PRIMARY_CHECK_TIMEOUT } else { CHECK_TIMEOUT };
+        let client = http_client(timeout)?;
+        match fetch_manifest(&client, &url).await {
+            Ok(manifest) => {
                 let ver = manifest.version.trim().trim_start_matches('v').to_string();
                 if is_newer(&ver, APP_VERSION) {
                     return Ok(CheckResult::Available(manifest));
                 }
                 return Ok(CheckResult::UpToDate { current: APP_VERSION.to_string() });
             }
-            Ok((url, Err(e))) => errors.push(format!("{url}: {e:#}")),
-            Err(e) => errors.push(format!("task failed: {e}")),
+            Err(e) => errors.push(format!("{url}: {e:#}")),
         }
     }
 
-    bail!("all update sources failed: {}", errors.join("; "))
+    bail!("网络错误：所有更新源均不可达 ({})", errors.join("; "))
 }
 
 pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -235,11 +238,11 @@ pub async fn download_and_stage(
 ) -> Result<PathBuf> {
     verify_manifest(manifest)?;
     let exe = crate::install::live_exe().context("locate current executable")?;
-    let stage = with_suffix(&exe, ".new");
+    let stage = exe.with_file_name("Desync_new.exe");
     let client = http_client(DOWNLOAD_TIMEOUT)?;
 
     let mut errors = Vec::new();
-    for url in manifest.urls.iter().filter(|u| u.starts_with("https://")) {
+    for url in manifest.urls.iter().filter(|u| u.starts_with("http://") || u.starts_with("https://")) {
         let _ = std::fs::remove_file(&stage);
         match download_one(&client, url, &stage, &manifest.sha256, &mut on_progress).await {
             Ok(()) => return Ok(stage),
@@ -296,15 +299,43 @@ pub fn service_uses_current_exe() -> bool {
 pub fn launch_apply_and_exit(stage: &Path, service: bool, open_lobby: bool) -> Result<()> {
     let target = crate::install::live_exe().context("locate current executable")?;
     let pid = std::process::id();
-    let mut cmd = Command::new(stage);
-    cmd.arg("apply-update").arg("--target").arg(&target).arg("--pid").arg(pid.to_string());
     if service {
+        let mut cmd = Command::new(stage);
+        cmd.arg("apply-update").arg("--target").arg(&target).arg("--pid").arg(pid.to_string());
         cmd.arg("--service");
+        if open_lobby {
+            cmd.arg("--open-lobby");
+        }
+        cmd.spawn().with_context(|| format!("launch {}", stage.display()))?;
+    } else {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let bat = target.with_file_name("update.bat");
+        let extra_arg = if open_lobby { " lobby" } else { "" };
+        let script = format!(
+            "@echo off\r\n\
+             :wait_loop\r\n\
+             tasklist /FI \"PID eq {pid}\" 2>nul | find \"{pid}\" >nul\r\n\
+             if not errorlevel 1 (\r\n\
+                 timeout /t 1 /nobreak >nul\r\n\
+                 goto wait_loop\r\n\
+             )\r\n\
+             del /f /q \"{target}\"\r\n\
+             move /y \"{stage}\" \"{target}\"\r\n\
+             start \"\" \"{target}\"{extra_arg}\r\n\
+             (goto) 2>nul & del \"%~f0\"\r\n",
+            pid = pid,
+            target = target.display(),
+            stage = stage.display(),
+            extra_arg = extra_arg,
+        );
+        std::fs::write(&bat, script.as_bytes()).with_context(|| format!("write {}", bat.display()))?;
+        Command::new("cmd.exe")
+            .args(["/C", &bat.to_string_lossy()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .with_context(|| format!("launch {}", bat.display()))?;
     }
-    if open_lobby {
-        cmd.arg("--open-lobby");
-    }
-    cmd.spawn().with_context(|| format!("launch {}", stage.display()))?;
     crate::goaway::done();
     std::process::exit(0);
 }

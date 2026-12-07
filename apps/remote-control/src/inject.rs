@@ -6,15 +6,16 @@
 
 use std::{
     collections::HashSet,
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
 use windows::Win32::{
-    Foundation::{POINT, RECT},
+    Foundation::{HANDLE, POINT, RECT},
+    System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
     UI::{
         Controls::{
-            CreateSyntheticPointerDevice, DestroySyntheticPointerDevice, HSYNTHETICPOINTERDEVICE,
-            POINTER_FEEDBACK_DEFAULT, POINTER_TYPE_INFO, POINTER_TYPE_INFO_0,
+            HSYNTHETICPOINTERDEVICE, POINTER_FEEDBACK_DEFAULT, POINTER_TYPE_INFO, POINTER_TYPE_INFO_0,
         },
         Input::{
             KeyboardAndMouse::{
@@ -25,18 +26,51 @@ use windows::Win32::{
                 MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT, SendInput,
             },
             Pointer::{
-                InjectSyntheticPointerInput, POINTER_FLAG_CANCELED, POINTER_FLAG_DOWN, POINTER_FLAG_INCONTACT,
-                POINTER_FLAG_INRANGE, POINTER_FLAG_PRIMARY, POINTER_FLAG_UP, POINTER_FLAG_UPDATE, POINTER_INFO,
-                POINTER_PEN_INFO,
+                POINTER_FLAG_CANCELED, POINTER_FLAG_DOWN, POINTER_FLAG_INCONTACT, POINTER_FLAG_INRANGE,
+                POINTER_FLAG_PRIMARY, POINTER_FLAG_UP, POINTER_FLAG_UPDATE, POINTER_INFO, POINTER_PEN_INFO,
             },
         },
         WindowsAndMessaging::{
             GetCursorPos, GetSystemMetrics, PEN_FLAG_BARREL, PEN_FLAG_ERASER, PEN_FLAG_NONE, PEN_MASK_NONE,
-            PEN_MASK_PRESSURE, PEN_MASK_TILT_X, PEN_MASK_TILT_Y, PT_PEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-            SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, XBUTTON1, XBUTTON2,
+            PEN_MASK_PRESSURE, PEN_MASK_TILT_X, PEN_MASK_TILT_Y, POINTER_INPUT_TYPE, PT_PEN, SM_CXVIRTUALSCREEN,
+            SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, XBUTTON1, XBUTTON2,
         },
     },
 };
+use windows::core::{PCSTR, s, w};
+
+type CreateSyntheticPointerFn = unsafe extern "system" fn(
+    pointer_type: POINTER_INPUT_TYPE,
+    max_count: u32,
+    mode: windows::Win32::UI::Controls::POINTER_FEEDBACK_MODE,
+) -> HANDLE;
+type DestroySyntheticPointerFn = unsafe extern "system" fn(device: HANDLE);
+type InjectSyntheticPointerFn =
+    unsafe extern "system" fn(device: HANDLE, pointer_info: *const POINTER_TYPE_INFO, count: u32) -> i32;
+
+#[derive(Clone, Copy)]
+struct PenApi {
+    create: CreateSyntheticPointerFn,
+    destroy: DestroySyntheticPointerFn,
+    inject: InjectSyntheticPointerFn,
+}
+
+fn pen_api() -> Option<&'static PenApi> {
+    static API: OnceLock<Option<PenApi>> = OnceLock::new();
+    API.get_or_init(|| unsafe {
+        let user32 = GetModuleHandleW(w!("user32.dll")).ok()?;
+        let load = |name: PCSTR| GetProcAddress(user32, name);
+        let create = load(s!("CreateSyntheticPointerDevice"))?;
+        let destroy = load(s!("DestroySyntheticPointerDevice"))?;
+        let inject = load(s!("InjectSyntheticPointerInput"))?;
+        Some(PenApi {
+            create: std::mem::transmute(create),
+            destroy: std::mem::transmute(destroy),
+            inject: std::mem::transmute(inject),
+        })
+    })
+    .as_ref()
+}
 
 pub struct Injector {
     /// The streamed display in desktop pixels.
@@ -128,10 +162,10 @@ impl Injector {
         if let Some(dev) = self.pen_device {
             return dev;
         }
+        let api = pen_api()?;
         follow_desktop(true);
-        let dev = unsafe { CreateSyntheticPointerDevice(PT_PEN, 1, POINTER_FEEDBACK_DEFAULT) }
-            .ok()
-            .filter(|h| !h.is_invalid());
+        let raw = unsafe { (api.create)(PT_PEN, 1, POINTER_FEEDBACK_DEFAULT) };
+        let dev = (!raw.is_invalid()).then_some(HSYNTHETICPOINTERDEVICE(raw.0));
         if dev.is_some() {
             crate::log!("input: initialized CreateSyntheticPointerDevice(PT_PEN)");
         }
@@ -152,8 +186,9 @@ impl Injector {
         if changed
             && !self.pen_down
             && let Some(Some(dev)) = self.pen_device.take()
+            && let Some(api) = pen_api()
         {
-            unsafe { DestroySyntheticPointerDevice(dev) };
+            unsafe { (api.destroy)(HANDLE(dev.0)) };
         }
     }
 
@@ -246,7 +281,9 @@ impl Injector {
             },
         };
         follow_desktop(false);
-        let _ = unsafe { InjectSyntheticPointerInput(dev, &[info]) };
+        if let Some(api) = pen_api() {
+            let _ = unsafe { (api.inject)(HANDLE(dev.0), &info, 1) };
+        }
     }
 
     pub fn set_display(&mut self, display: RECT) {
@@ -404,7 +441,9 @@ impl Injector {
                     },
                 },
             };
-            let _ = unsafe { InjectSyntheticPointerInput(dev, &[info]) };
+            if let Some(api) = pen_api() {
+                let _ = unsafe { (api.inject)(HANDLE(dev.0), &info, 1) };
+            }
             self.pen_down = false;
         }
         for scan in std::mem::take(&mut self.keys) {
@@ -433,8 +472,10 @@ impl Injector {
 impl Drop for Injector {
     fn drop(&mut self) {
         self.release_all();
-        if let Some(Some(dev)) = self.pen_device.take() {
-            unsafe { DestroySyntheticPointerDevice(dev) };
+        if let Some(Some(dev)) = self.pen_device.take()
+            && let Some(api) = pen_api()
+        {
+            unsafe { (api.destroy)(HANDLE(dev.0)) };
         }
     }
 }

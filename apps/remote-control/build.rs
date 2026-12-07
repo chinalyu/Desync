@@ -13,4 +13,22 @@ fn main() {
     res.set("ProductVersion", &version);
     res.set("FileVersion", &version);
     res.compile().expect("compiling the icon resource");
+
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64")
+    {
+        let manifest_dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+        let thunk_obj = manifest_dir
+            .join("..")
+            .join("..")
+            .join("vendor")
+            .join("yy-thunks")
+            .join("objs")
+            .join("x64")
+            .join("YY_Thunks_for_Win7.obj");
+        if thunk_obj.exists() {
+            println!("cargo:rerun-if-changed={}", thunk_obj.display());
+            println!("cargo:rustc-link-arg-bins={}", thunk_obj.display());
+        }
+    }
 }

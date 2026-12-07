@@ -928,13 +928,13 @@ fn rejoin_for(reason: &ConnectionError, silent: bool) -> Option<Rejoin> {
     }
 }
 
-/// How long a session is dialed again before the window gives up.
-const REJOIN_FOR: Duration = Duration::from_secs(45);
+/// How long a session is dialed again before the window gives up (180s covers OpenWrt reboot + PPPoE + DDNS).
+const REJOIN_FOR: Duration = Duration::from_secs(180);
 
 /// Wait before redial `tries` (1-based) after the connection was lost:
-/// 0.5, 1, 2, 2... s.
+/// 0.5, 1, 2, 4, 8, 8... s.
 fn rejoin_backoff(tries: u32) -> Duration {
-    Duration::from_millis(500u64 << tries.saturating_sub(1).min(2))
+    Duration::from_millis(500u64 << tries.saturating_sub(1).min(4))
 }
 
 fn make_sim(a: &ViewArgs) -> Option<crate::lossim::LossSim> {
@@ -2684,9 +2684,9 @@ mod tests {
     #[test]
     fn rejoin_backoff_is_short_and_bounded() {
         let ms: Vec<u128> = (1..=6).map(|t| rejoin_backoff(t).as_millis()).collect();
-        assert_eq!(ms, [500, 1000, 2000, 2000, 2000, 2000]);
-        assert_eq!(rejoin_backoff(u32::MAX), Duration::from_secs(2));
-        assert!(REJOIN_FOR >= Duration::from_secs(30) && REJOIN_FOR <= Duration::from_secs(60));
+        assert_eq!(ms, [500, 1000, 2000, 4000, 8000, 8000]);
+        assert_eq!(rejoin_backoff(u32::MAX), Duration::from_secs(8));
+        assert!(REJOIN_FOR >= Duration::from_secs(60) && REJOIN_FOR <= Duration::from_secs(300));
     }
 }
 

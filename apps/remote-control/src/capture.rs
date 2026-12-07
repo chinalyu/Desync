@@ -44,6 +44,100 @@ enum Source {
     Dxgi(IDXGIOutputDuplication),
     Wgc(Wgc),
     Agent(Agent),
+    Gdi(GdiCap),
+}
+
+struct GdiCap {
+    rect: windows::Win32::Foundation::RECT,
+    mem_dc: windows::Win32::Graphics::Gdi::HDC,
+    bmp: windows::Win32::Graphics::Gdi::HBITMAP,
+    old_bmp: windows::Win32::Graphics::Gdi::HGDIOBJ,
+    bits: *mut u8,
+    len: usize,
+    prev: Vec<u8>,
+}
+
+unsafe impl Send for GdiCap {}
+
+impl GdiCap {
+    fn new(rect: windows::Win32::Foundation::RECT) -> Result<Self> {
+        use windows::Win32::Graphics::Gdi::*;
+        let w = (rect.right - rect.left).max(1);
+        let h = (rect.bottom - rect.top).max(1);
+        unsafe {
+            let screen_dc = GetDC(None);
+            let mem_dc = CreateCompatibleDC(Some(screen_dc));
+            if mem_dc.is_invalid() {
+                ReleaseDC(None, screen_dc);
+                anyhow::bail!("CreateCompatibleDC failed");
+            }
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let bmp = CreateDIBSection(Some(mem_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
+                .context("CreateDIBSection")?;
+            let old_bmp = SelectObject(mem_dc, bmp.into());
+            ReleaseDC(None, screen_dc);
+            let len = (w as usize) * (h as usize) * 4;
+            Ok(Self { rect, mem_dc, bmp, old_bmp, bits: bits as *mut u8, len, prev: Vec::new() })
+        }
+    }
+
+    fn grab(&mut self, gpu: &Gpu, image: &ID3D11Texture2D, timeout_ms: u32) -> Result<Grab> {
+        use windows::Win32::Graphics::Gdi::*;
+        if timeout_ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis((timeout_ms as u64).min(16)));
+        }
+        let w = (self.rect.right - self.rect.left).max(1) as u32;
+        let h = (self.rect.bottom - self.rect.top).max(1) as u32;
+        unsafe {
+            let screen_dc = GetDC(None);
+            let ok = BitBlt(
+                self.mem_dc,
+                0,
+                0,
+                w as i32,
+                h as i32,
+                Some(screen_dc),
+                self.rect.left,
+                self.rect.top,
+                SRCCOPY,
+            );
+            ReleaseDC(None, screen_dc);
+            ok.context("BitBlt")?;
+            let slice = std::slice::from_raw_parts(self.bits, self.len);
+            if self.prev.len() == slice.len() && self.prev.as_slice() == slice {
+                return Ok(Grab::Timeout);
+            }
+            self.prev.resize(slice.len(), 0);
+            self.prev.copy_from_slice(slice);
+            gpu.ctx.UpdateSubresource(image, 0, None, self.bits as *const _, w * 4, 0);
+            let mut qpc = 0i64;
+            let _ = windows::Win32::System::Performance::QueryPerformanceCounter(&mut qpc);
+            Ok(Grab::New { present_qpc: qpc })
+        }
+    }
+}
+
+impl Drop for GdiCap {
+    fn drop(&mut self) {
+        use windows::Win32::Graphics::Gdi::*;
+        unsafe {
+            let _ = SelectObject(self.mem_dc, self.old_bmp);
+            let _ = DeleteObject(self.bmp.into());
+            let _ = DeleteDC(self.mem_dc);
+        }
+    }
 }
 
 pub struct Capture {
@@ -108,30 +202,52 @@ impl Capture {
         let hdr_info = device_name(output)
             .map(|n| crate::hdr::query_display_hdr(&n, output))
             .unwrap_or_else(|_| crate::hdr::DisplayHdrInfo::sdr());
-        unsafe {
-            let dupl = if hdr_info.hdr_enabled
+        let dupl_res = unsafe {
+            if hdr_info.hdr_enabled
                 && let Ok(out5) = output.cast::<IDXGIOutput5>()
             {
                 let fmts = [DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM];
                 out5.DuplicateOutput1(&gpu.device, 0, &fmts)
                     .or_else(|_| output.DuplicateOutput(&gpu.device))
-                    .context("DuplicateOutput")?
+                    .context("DuplicateOutput")
             } else {
-                output.DuplicateOutput(&gpu.device).context("DuplicateOutput")?
-            };
-            let dd = dupl.GetDesc();
-            let (w, h) = (dd.ModeDesc.Width, dd.ModeDesc.Height);
-            let fp16 = dd.ModeDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
-            Ok(Capture {
-                src: Source::Dxgi(dupl),
-                image: None,
-                grabbed: false,
-                width: w,
-                height: h,
-                rotation: crate::monitors::rotation_degrees(dd.Rotation),
-                hdr_info,
-                fp16,
-            })
+                output.DuplicateOutput(&gpu.device).context("DuplicateOutput")
+            }
+        };
+        match dupl_res {
+            Ok(dupl) => unsafe {
+                let dd = dupl.GetDesc();
+                let (w, h) = (dd.ModeDesc.Width, dd.ModeDesc.Height);
+                let fp16 = dd.ModeDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+                Ok(Capture {
+                    src: Source::Dxgi(dupl),
+                    image: None,
+                    grabbed: false,
+                    width: w,
+                    height: h,
+                    rotation: crate::monitors::rotation_degrees(dd.Rotation),
+                    hdr_info,
+                    fp16,
+                })
+            },
+            Err(dxgi_err) => {
+                let desc = unsafe { output.GetDesc()? };
+                let r = desc.DesktopCoordinates;
+                let w = (r.right - r.left).max(1) as u32;
+                let h = (r.bottom - r.top).max(1) as u32;
+                crate::log!("capture: DXGI DuplicateOutput unavailable ({dxgi_err:#}), falling back to GDI BitBlt");
+                let gdi = GdiCap::new(r)?;
+                Ok(Capture {
+                    src: Source::Gdi(gdi),
+                    image: None,
+                    grabbed: false,
+                    width: w,
+                    height: h,
+                    rotation: 0,
+                    hdr_info: crate::hdr::DisplayHdrInfo::sdr(),
+                    fp16: false,
+                })
+            }
         }
     }
 
@@ -250,6 +366,7 @@ impl Capture {
             Source::Dxgi(_) => "DXGI duplication",
             Source::Wgc(_) => "WGC",
             Source::Agent(_) => "WGC in the user's agent",
+            Source::Gdi(_) => "GDI BitBlt (Win7 fallback)",
         }
     }
 
@@ -302,10 +419,11 @@ impl Capture {
         }
         let image = self.image.as_ref().expect("created above");
         let expected_fp16 = self.fp16;
-        let g = match &self.src {
+        let g = match &mut self.src {
             Source::Dxgi(dupl) => grab_dxgi(dupl, image, expected_fp16, gpu, timeout_ms),
             Source::Wgc(w) => w.grab(gpu, image, timeout_ms),
             Source::Agent(a) => a.grab(gpu, image, timeout_ms),
+            Source::Gdi(gdi) => gdi.grab(gpu, image, timeout_ms),
         };
         if matches!(g, Ok(Grab::New { .. })) {
             self.grabbed = true;

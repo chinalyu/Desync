@@ -1684,6 +1684,48 @@ impl Node {
                 sh.ensure_after(&mut st, id, START_STAGGER * i as u32);
             }
         }
+        #[cfg(not(test))]
+        {
+            let needs_default_relays = {
+                let st = sh.st.lock().unwrap();
+                st.settings.relays.len() < crate::store::DEFAULT_RELAY_CODES.len()
+            };
+            if needs_default_relays {
+                let sh_claim = Arc::clone(&sh);
+                tokio::spawn(async move {
+                    let ca = rc_relay::tls::ca();
+                    let name = sh_claim.st.lock().unwrap().settings.shown_name();
+                    for (idx, raw_code) in crate::store::DEFAULT_RELAY_CODES.iter().enumerate() {
+                        let Some(code) = RelayCode::find(raw_code) else {
+                            continue;
+                        };
+                        match rc_relay::client::claim(&code, &sh_claim.secret, &name, &ca).await {
+                            Ok(urls) => {
+                                log!("auto-claimed relay[{idx}] {}", url_list(&urls));
+                                let mut st = sh_claim.st.lock().unwrap();
+                                let already = st
+                                    .settings
+                                    .relays
+                                    .iter()
+                                    .any(|g| g.iter().any(|u| urls.contains(u) || same_relay(u, &urls)));
+                                if !already {
+                                    let before = relays_of(&st.settings, &st.relay_active);
+                                    if idx == 0 {
+                                        st.settings.relays.insert(0, urls);
+                                    } else {
+                                        st.settings.relays.push(urls);
+                                    }
+                                    sh_claim.settings_changed(&mut st, before);
+                                }
+                            }
+                            Err(e) => {
+                                log!("auto-claim relay[{idx}] failed: {e:#}");
+                            }
+                        }
+                    }
+                });
+            }
+        }
         serve_endpoint(&sh, &ep);
         if sh.opts.lan {
             tokio::spawn(discovery_loop(sh.clone()));
@@ -3179,7 +3221,9 @@ async fn admit(sh: &Arc<Shared>, device: EndpointId, conn: &Connection, send: &m
         }
         let name = sh.shown_name(&st, &device);
         let listed = st.store.get(&device).cloned();
-        let auto_accept = listed.as_ref().is_some_and(|d| d.auto_accept);
+        // Trusted / paired devices in our store auto-accept silently without a confirmation popup;
+        // unknown / temporary-code devices still prompt via `consent::ask`.
+        let auto_accept = listed.is_some();
         hosting_over(&mut st);
         match &st.hosting {
             Some(h) if h.id != device => {

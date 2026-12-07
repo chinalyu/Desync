@@ -168,6 +168,10 @@ thread_local! {
     static SKIP_UP: Cell<u8> = const { Cell::new(0) };
     /// Suppresses WM_CAPTURECHANGED when we call ReleaseCapture ourselves.
     static RELEASING_CAPTURE: Cell<bool> = const { Cell::new(false) };
+    /// Tracks `(last_client_x, last_client_y, rem_x, rem_y)` while middle button is held for relative drag.
+    static MIDDLE_DRAG: Cell<Option<(i32, i32, f64, f64)>> = const { Cell::new(None) };
+    /// Bitmask of mouse buttons (`1 << button`) currently held down on the host.
+    static HELD_BUTTONS: Cell<u8> = const { Cell::new(0) };
     /// Cursors built from the host's images, by id (`(scaled_w, scaled_h, HCURSOR)`).
     static BUILT: RefCell<HashMap<u32, (u16, u16, HCURSOR)>> = RefCell::default();
 }
@@ -803,6 +807,8 @@ fn release_mouse_capture() {
 
 /// Ctrl+Alt+Shift+Z: the host lets go of everything, the local system gets keys and mouse back.
 fn release() {
+    MIDDLE_DRAG.set(None);
+    HELD_BUTTONS.set(0);
     if let Some(s) = STATE.get() {
         s.captured.store(false, Ordering::Relaxed);
     }
@@ -827,6 +833,8 @@ pub fn release_remote_keys() {
 /// Toolbar popups stay open (they are owned non-topmost windows, so other apps
 /// cover them naturally while local screenshot tools can capture them cleanly).
 fn deactivate() {
+    MIDDLE_DRAG.set(None);
+    HELD_BUTTONS.set(0);
     send(Msg::ReleaseAll);
     ROUTER.with_borrow_mut(KeyRouter::clear);
     remove_hook();
@@ -1020,8 +1028,57 @@ fn hook_key(kb: &KBDLLHOOKSTRUCT) -> bool {
     }
 }
 
-fn mouse_move(hwnd: HWND, lparam: LPARAM) {
+fn client_xy(lparam: LPARAM) -> (i32, i32) {
+    ((lparam.0 & 0xffff) as i16 as i32, ((lparam.0 >> 16) & 0xffff) as i16 as i32)
+}
+
+fn middle_drag_move(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> bool {
+    let Some((lx, ly, rx, ry)) = MIDDLE_DRAG.get() else {
+        return false;
+    };
+    // MK_MBUTTON = 0x0010; if neither Windows nor our held-button mask reports middle down, end drag cleanly.
+    if (wparam.0 & 0x0010) == 0 && (HELD_BUTTONS.get() & (1 << 2)) == 0 {
+        MIDDLE_DRAG.set(None);
+        return false;
+    }
+    let (cx, cy) = client_xy(lparam);
+    let raw_dx = cx - lx;
+    let raw_dy = cy - ly;
+    if raw_dx == 0 && raw_dy == 0 {
+        return true;
+    }
+    let mut c = RECT::default();
+    unsafe {
+        let _ = GetClientRect(hwnd, &mut c);
+    }
+    let stream = STATE.get().map(|s| *s.stream.lock().unwrap()).unwrap_or((1, 1));
+    let r = letterbox(stream, (c.right.max(1) as u32, c.bottom.max(1) as u32));
+    let pic_w = (r.right - r.left).max(1) as f64;
+    let pic_h = (r.bottom - r.top).max(1) as f64;
+    let total_x = (raw_dx as f64) * (stream.0.max(1) as f64 / pic_w) + rx;
+    let total_y = (raw_dy as f64) * (stream.1.max(1) as f64 / pic_h) + ry;
+    let dx_i = total_x.trunc() as i32;
+    let dy_i = total_y.trunc() as i32;
+    MIDDLE_DRAG.set(Some((cx, cy, total_x - dx_i as f64, total_y - dy_i as f64)));
+
+    let norm = to_stream(hwnd, lparam);
+    if let Some(s) = STATE.get() {
+        *s.last_pos.lock().unwrap() = norm;
+    }
+    set_host_cursor(None);
+    if dx_i != 0 || dy_i != 0 {
+        let dx = dx_i.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+        let dy = dy_i.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+        send(Msg::MouseDelta { dx, dy });
+    }
+    true
+}
+
+fn mouse_move(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     if !active() || crate::toolbar::has_popup() {
+        return;
+    }
+    if middle_drag_move(hwnd, wparam, lparam) {
         return;
     }
     let (x, y) = to_stream(hwnd, lparam);
@@ -1064,16 +1121,29 @@ fn button(pic: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) {
         }
         return;
     }
-    mouse_move(pic, lparam);
+    if b == 2 && !pressed {
+        MIDDLE_DRAG.set(None);
+    }
+    mouse_move(pic, wparam, lparam);
     unsafe {
         if pressed {
-            SetCapture(pic);
-        } else if wparam.0 & 0x73 == 0 {
-            // No button left down (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2).
-            release_mouse_capture();
+            HELD_BUTTONS.set(HELD_BUTTONS.get() | bit);
+            if windows::Win32::UI::Input::KeyboardAndMouse::GetCapture() != pic {
+                SetCapture(pic);
+            }
+        } else {
+            HELD_BUTTONS.set(HELD_BUTTONS.get() & !bit);
+            if (wparam.0 & 0x73) == 0 && HELD_BUTTONS.get() == 0 {
+                // No button left down (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2).
+                release_mouse_capture();
+            }
         }
     }
     send(Msg::MouseButton { button: b, down: pressed });
+    if b == 2 && pressed {
+        let (cx, cy) = client_xy(lparam);
+        MIDDLE_DRAG.set(Some((cx, cy, 0.0, 0.0)));
+    }
 }
 
 /// Keys that reach the window: all of them when the hook is not installed,
@@ -1211,7 +1281,7 @@ unsafe extern "system" fn picture_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
         }
     }
     match msg {
-        WM_MOUSEMOVE => mouse_move(hwnd, lparam),
+        WM_MOUSEMOVE => mouse_move(hwnd, wparam, lparam),
         WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP
         | WM_XBUTTONDOWN | WM_XBUTTONUP => {
             if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
@@ -1280,6 +1350,8 @@ unsafe extern "system" fn picture_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
         }
         WM_SETFOCUS => install_hook(),
         WM_KILLFOCUS => {
+            MIDDLE_DRAG.set(None);
+            HELD_BUTTONS.set(0);
             send(Msg::ReleaseAll);
             ROUTER.with_borrow_mut(KeyRouter::clear);
             remove_hook();
@@ -1287,6 +1359,8 @@ unsafe extern "system" fn picture_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             refresh_cursor(hwnd);
         }
         WM_CAPTURECHANGED => {
+            MIDDLE_DRAG.set(None);
+            HELD_BUTTONS.set(0);
             if !RELEASING_CAPTURE.get() && STATE.get().is_some_and(|s| s.input) {
                 send(Msg::ReleaseAll);
                 ROUTER.with_borrow_mut(KeyRouter::clear);

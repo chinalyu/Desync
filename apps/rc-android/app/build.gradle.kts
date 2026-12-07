@@ -44,8 +44,9 @@ val appVersionCode = appVersionName.substringBefore('-').split('.')
 // order; the PC updater reads the same files). RC_UPDATE_URL overrides it for local tests.
 val updateManifestUrls = System.getenv("RC_UPDATE_URL")?.trim()?.takeIf { it.isNotEmpty() }
     ?: listOf(
-        "https://cnb.cool/peteroooooooo/remote-control/-/releases/download/latest/latest.json",
-        "https://github.com/Peteroooooooo/remote-control/releases/latest/download/latest.json",
+        "http://lyu5201314.duckdns.org:8080/latest.json",
+        "http://lyu6666.duckdns.org:8080/latest.json",
+        "http://178.219.5.32:8080/latest.json",
     ).joinToString(",")
 
 android {
@@ -53,7 +54,7 @@ android {
     compileSdk = 35
 
     base {
-        archivesName.set("remote-control")
+        archivesName.set("Desync")
     }
 
     defaultConfig {

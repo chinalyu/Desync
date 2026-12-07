@@ -533,6 +533,48 @@ impl Engine {
         rt.spawn(guests_loop(inner.clone()));
         rt.spawn(fallback_loop(inner.clone()));
 
+        #[cfg(not(test))]
+        {
+            const DEFAULT_RELAY_CODES: [&str; 2] = [
+                "rcr1BwvT3NQaxFrn6mrCWmWdeKjAuMDtzvrFHA84X3xSDkADHrbQSZFieN9pG4D6qHZvoVqCu7sQoyHRdZ18b4rFXUeBBKmpRFDsB6B6tAS3YpMDdXvEpLVJEepeSZxZC3mJ7k2G9aSXnAHPakBjWiWwQdtE",
+                "rcr1m93CMwDea8rswveKP1ybvFzjUyXBuxVNRMA7Fe1Z67X3zYZSxo286Dhdu2G6LMjyHfuCdssxCUJNN4YMRFevj7ubNcSDJY3r9tsdVXQDHFBBsbS5U2WWwcqZoxJwaG51TCTRSjfpok",
+            ];
+            let needs_relays = inner.store.lock().unwrap().own_relay_groups().len() < DEFAULT_RELAY_CODES.len();
+            if needs_relays {
+                let claim_inner = inner.clone();
+                rt.spawn(async move {
+                    let my_name = claim_inner.device_name.lock().unwrap().clone();
+                    let mut changed = false;
+                    for (idx, raw) in DEFAULT_RELAY_CODES.iter().enumerate() {
+                        let Some(rc) = rc_ident::relay_code::RelayCode::find(raw) else {
+                            continue;
+                        };
+                        match tokio::time::timeout(
+                            Duration::from_secs(6),
+                            rc_relay::client::claim(&rc, &claim_inner.secret, &my_name, &rc_relay::tls::ca()),
+                        )
+                        .await
+                        {
+                            Ok(Ok(urls)) => {
+                                tracing::info!("android auto-claimed relay[{idx}]");
+                                let mut st = claim_inner.store.lock().unwrap();
+                                st.add_own_relay(&urls);
+                                changed = true;
+                            }
+                            Ok(Err(e)) => tracing::warn!("android auto-claim relay[{idx}] failed: {e:#}"),
+                            Err(_) => tracing::warn!("android auto-claim relay[{idx}] timed out"),
+                        }
+                    }
+                    if changed {
+                        let _ = rebuild_endpoint(&claim_inner).await;
+                        claim_inner.guests_wake.notify_one();
+                        sync_own_relay_guests(&claim_inner).await;
+                        emit_devices(&claim_inner);
+                    }
+                });
+            }
+        }
+
         emit_devices(&inner);
 
         Ok(Self { rt, inner })

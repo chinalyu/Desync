@@ -275,6 +275,13 @@ pub struct Settings {
     pub hide_trans_tip: bool,
 }
 
+/// Default self-hosted relay codes baked into Desync:
+/// [0] fnOS NAS (primary), [1] HK server (backup); official public relays remain enabled for fallback.
+pub const DEFAULT_RELAY_CODES: [&str; 2] = [
+    "rcr1BwvT3NQaxFrn6mrCWmWdeKjAuMDtzvrFHA84X3xSDkADHrbQSZFieN9pG4D6qHZvoVqCu7sQoyHRdZ18b4rFXUeBBKmpRFDsB6B6tAS3YpMDdXvEpLVJEepeSZxZC3mJ7k2G9aSXnAHPakBjWiWwQdtE",
+    "rcr1m93CMwDea8rswveKP1ybvFzjUyXBuxVNRMA7Fe1Z67X3zYZSxo286Dhdu2G6LMjyHfuCdssxCUJNN4YMRFevj7ubNcSDJY3r9tsdVXQDHFBBsbS5U2WWwcqZoxJwaG51TCTRSjfpok",
+];
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -494,6 +501,7 @@ mod tests {
         let p = settings_path(&dir.join("device.key"));
         assert_eq!(Settings::load(&p), Settings::default());
         assert!(Settings::default().public_relays);
+        assert!(!Settings::default().primary);
         assert!(Settings::default().lan_visible);
         assert!(Settings::default().boot_online);
         assert!(Settings::default().lock_control);
