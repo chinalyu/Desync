@@ -6013,7 +6013,7 @@ impl App {
         let active_session = !self.b.sessions().is_empty() || snap.hosting.is_some() || snap.asking.is_some();
         let title = format!("Desync v{}", crate::update::APP_VERSION);
         let desc = match &phase {
-            UpdatePhase::Idle => tr("优先从飞牛 NAS 检查更新，超时自动切换备用源", "Check updates from fnOS NAS first, with backup fallback").to_string(),
+            UpdatePhase::Idle => tr("优先从 server 检查更新，超时自动切换备用源", "Check updates from server first, with backup fallback").to_string(),
             UpdatePhase::Checking => tr("正在检查更新…", "Checking for updates…").to_string(),
             UpdatePhase::UpToDate => tr("已是最新版本", "You are on the latest version").to_string(),
             UpdatePhase::Available(m) => {
