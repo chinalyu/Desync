@@ -197,6 +197,8 @@ pub struct EncOptions {
     /// Allow activating Media Foundation HEVC on Intel GPUs (only for `enc-test`;
     /// production paths forbid it because Intel's MF HEVC MFT hangs/poisons).
     pub allow_untrusted_hevc: bool,
+    /// Optional GOP length in frames (`None` = infinite / `u16::MAX`).
+    pub gop_frames: Option<u32>,
 }
 
 impl Default for EncOptions {
@@ -209,6 +211,7 @@ impl Default for EncOptions {
             scenario_hint: true,
             yuv444: false,
             allow_untrusted_hevc: false,
+            gop_frames: None,
         }
     }
 }
@@ -333,7 +336,7 @@ impl Encoder {
                 Err(e) => crate::log!("encoder ignores the rate buffer size: {e}"),
             }
             let _ = mf::set_u32(&codec, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
-            let _ = mf::set_u32(&codec, &CODECAPI_AVEncMPVGOPSize, u16::MAX as u32);
+            let _ = mf::set_u32(&codec, &CODECAPI_AVEncMPVGOPSize, opts.gop_frames.unwrap_or(u16::MAX as u32));
             let hint = |on: bool, key, v: u32| match on {
                 false => "not set",
                 true if mf::set_u32(&codec, key, v).is_ok() => "taken",

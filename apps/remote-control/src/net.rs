@@ -3,9 +3,24 @@
 use std::{
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU16, Ordering},
+    },
     time::Duration,
 };
+
+static BIND_PORT: AtomicU16 = AtomicU16::new(0);
+
+/// Sets a fixed UDP bind port (`0` = automatic ephemeral port).
+pub fn set_bind_port(port: u16) {
+    BIND_PORT.store(port, Ordering::Relaxed);
+}
+
+/// Nudges the iroh endpoint to re-probe direct IPv4/IPv6 paths without dropping sessions.
+pub async fn nudge_direct(ep: &Endpoint) {
+    ep.network_change().await;
+}
 
 use anyhow::{Context, Result, anyhow};
 use iroh::{
@@ -109,11 +124,17 @@ fn builder(secret: SecretKey, alpns: &[&[u8]], transport: QuicTransportConfig) -
         .transport_config(transport)
         .ca_tls_config(rc_relay::tls::ca())
         .path_selector(Arc::new(rc_proto::select::Prefer::new(is_public)));
+    let port = BIND_PORT.load(Ordering::Relaxed);
     match ipv6_detour() {
         Some(src) => {
             log!("IPv6 to the internet leaves from {src}, not a public address of this computer (a gateway in between, such as a proxy router): no IPv6 for direct connections");
-            b.clear_ip_transports().bind_addr("0.0.0.0:0").expect("valid bind address")
+            b.clear_ip_transports()
+                .bind_addr(SocketAddr::from(([0, 0, 0, 0], port)))
+                .expect("valid bind address")
         }
+        None if port > 0 => b
+            .bind_addr(SocketAddr::from(([0, 0, 0, 0], port)))
+            .expect("valid bind address"),
         None => b,
     }
 }

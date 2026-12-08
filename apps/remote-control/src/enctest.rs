@@ -393,6 +393,7 @@ pub fn run(a: EncTestArgs) -> Result<()> {
         scenario_hint: !a.no_scenario_hint,
         yuv444: false,
         allow_untrusted_hevc: true,
+        gop_frames: None,
     };
     let mut enc = Encoder::new_with(&gpu.device, gpu.luid, w, h, a.fps, max, opts, &a.settings)?;
     log!(
@@ -706,6 +707,7 @@ fn run_yuv444(a: &EncTestArgs, gpu: &Gpu, cap: &mut Capture, (w, h): (u32, u32))
             scenario_hint: !a.no_scenario_hint,
             yuv444,
             allow_untrusted_hevc: true,
+            gop_frames: None,
         };
         let mut enc = Encoder::new_with(&gpu.device, gpu.luid, w, h, a.fps, (a.mbps * 1e6) as u32, opts, &a.settings)?;
         let tex = crate::pipeline::yuv_texture(gpu, w, h, yuv444)?;

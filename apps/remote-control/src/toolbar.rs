@@ -425,6 +425,7 @@ enum MonAction {
     CancelNoDisplayCreate,
     MoreSendSas,
     MoreTerminal,
+    MoreFpsMouse,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1919,6 +1920,7 @@ enum ActionIconKind {
     PullWindow,
     SendSas,
     Terminal,
+    FpsMouse,
 }
 
 enum MonElem {
@@ -2736,6 +2738,12 @@ fn more_menu_layout(px: &dyn Fn(i32) -> i32, look: &Look, pal: &Pal) -> MonLayou
     let mut items: Vec<(ActionIconKind, &str, Option<&str>, MonAction)> = Vec::new();
     if look.input {
         items.push((
+            ActionIconKind::FpsMouse,
+            tr("FPS 鼠标锁定", "FPS Mouse Lock"),
+            Some("Ctrl+Alt+Shift+F"),
+            MonAction::MoreFpsMouse,
+        ));
+        items.push((
             ActionIconKind::SendSas,
             tr("发送 Ctrl+Alt+Del", "Send Ctrl+Alt+Del"),
             Some("Ctrl+Alt+End"),
@@ -2759,13 +2767,14 @@ fn more_menu_layout(px: &dyn Fn(i32) -> i32, look: &Look, pal: &Pal) -> MonLayou
     let mut y = pad;
     let rh = px(34);
     for (icon_kind, title, hint, action) in items {
+        let is_active = matches!(action, MonAction::MoreFpsMouse) && crate::window::fps_mouse();
         elems.push(MonElem::Button {
             r: rect(pad, y, w - pad, y + rh),
             radius: px(8),
             text: String::new(),
             action,
             style: BtnStyle::Row,
-            active: false,
+            active: is_active,
             disabled: false,
             font: MonFont::Regular,
         });
@@ -3043,6 +3052,14 @@ fn paint_mon_layout(
                         ln(&[(1.5, 2.5), (12.5, 2.5), (12.5, 11.5), (1.5, 11.5), (1.5, 2.5)]);
                         ln(&[(3.8, 5.5), (6.0, 7.2), (3.8, 8.9)]);
                         ln(&[(7.2, 9.2), (10.2, 9.2)]);
+                    }
+                    ActionIconKind::FpsMouse => {
+                        // Crosshair reticle glyph.
+                        ln(&[(3.0, 3.0), (11.0, 3.0), (11.0, 11.0), (3.0, 11.0), (3.0, 3.0)]);
+                        ln(&[(7.0, 1.0), (7.0, 4.5)]);
+                        ln(&[(7.0, 9.5), (7.0, 13.0)]);
+                        ln(&[(1.0, 7.0), (4.5, 7.0)]);
+                        ln(&[(9.5, 7.0), (13.0, 7.0)]);
                     }
                 }
             }
@@ -3322,6 +3339,10 @@ fn run_mon_action(st: &mut State, action: MonAction) {
         MonAction::MoreTerminal => {
             st.more_menu = false;
             crate::term::open_for_session();
+        }
+        MonAction::MoreFpsMouse => {
+            st.more_menu = false;
+            crate::window::toggle_fps_mouse();
         }
     }
 }

@@ -1401,10 +1401,10 @@ fn run_connected(
         });
     }
     {
-        let (sh, wstate, counters) = (sh.clone(), wstate.clone(), counters.clone());
+        let (sh, wstate, counters, ep_probe) = (sh.clone(), wstate.clone(), counters.clone(), route.ep.clone());
         let (csv, seconds, probe) = (a.csv.clone(), a.seconds, a.probe);
         rt.spawn(async move {
-            if let Err(e) = stats_loop(sh, wstate, counters, encoder, csv, seconds, probe).await {
+            if let Err(e) = stats_loop(sh, wstate, counters, ep_probe, encoder, csv, seconds, probe).await {
                 log!("stats: {e:#}");
             }
         });
@@ -2060,6 +2060,7 @@ async fn stats_loop(
     sh: Arc<Shared>,
     wstate: Arc<WindowState>,
     counters: Arc<Mutex<RxCounters>>,
+    ep: Endpoint,
     encoder: String,
     csv: Option<PathBuf>,
     seconds: Option<u64>,
@@ -2107,6 +2108,9 @@ async fn stats_loop(
             log!("path now {path_addr} ({path_rtt:.0} ms); open: {}", net::describe_paths(&conn));
             last_path = path_addr;
         }
+        if matches!(path, net::PathKind::Relay | net::PathKind::Public) && !sh.paused.load(Ordering::Relaxed) && t % 6 == 0 {
+            net::nudge_direct(&ep).await;
+        }
         let ms = |us: u32| us as f64 / 1000.0;
         let (host_ms, local_ms) = (percentile(&r.host_ms, 50.0), percentile(&r.local_ms, 50.0));
         // One way for a whole frame: its round trip minus the ack's way back.
@@ -2121,9 +2125,9 @@ async fn stats_loop(
         let (sw, sh_) = *wstate.stream.lock().unwrap();
         let path_ui = match path {
             net::PathKind::None => tr("无通路", "No path"),
-            net::PathKind::Direct => tr("直连", "Direct"),
-            net::PathKind::Relay => tr("中转", "Relay"),
-            net::PathKind::Public => tr("公共节点", "Public relay"),
+            net::PathKind::Direct => tr("P2P 直连", "P2P Direct"),
+            net::PathKind::Relay => tr("Relay 中转", "Relay"),
+            net::PathKind::Public => tr("公共 Relay 中转", "Public Relay"),
         };
         let rows = vec![
             (
@@ -2155,8 +2159,8 @@ async fn stats_loop(
         let no_sas = sh.no_sas.lock().unwrap().is_some_and(|t| t.elapsed() < NO_SAS_SHOWN);
         let (tone, badge) = match path {
             _ if paused => (toolbar::Tone::Bad, tr("正在找直连…", "Finding direct path…").to_string()),
-            net::PathKind::Direct => (toolbar::Tone::Good, format!("{} · {path_rtt:.0} ms", tr("直连", "Direct"))),
-            net::PathKind::Relay => (toolbar::Tone::Fair, format!("{} · {path_rtt:.0} ms", tr("中转", "Relay"))),
+            net::PathKind::Direct => (toolbar::Tone::Good, format!("{} · {path_rtt:.0} ms", tr("P2P 直连", "P2P Direct"))),
+            net::PathKind::Relay => (toolbar::Tone::Bad, format!("{} · {path_rtt:.0} ms", tr("Relay 中转", "Relay"))),
             _ => (toolbar::Tone::Bad, path_ui.to_string()),
         };
         let shown = hint.or_else(|| no_sas.then(|| hint_text(crate::proto::HINT_NO_SAS)).flatten());

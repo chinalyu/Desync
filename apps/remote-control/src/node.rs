@@ -1585,6 +1585,7 @@ impl Node {
         }
         let handoff = load_handoff(&handoff_path(&opts.key));
         let detoured = net::ipv6_detour().is_some();
+        net::set_bind_port(settings.udp_port);
         net::set_primary(primary_of(&settings).cloned().unwrap_or_default());
         let ep = net::node_endpoint(secret.clone(), &relays_of(&settings, &BTreeMap::new())).await?;
         let me = ep.id();
@@ -1887,8 +1888,14 @@ impl Node {
                     "awake" => Ok(self.settings(|s| s.stay_awake = on)),
                     "host-only" => Ok(self.settings(|s| s.host_only = on)),
                     "hide-trans-tip" => Ok(self.settings(|s| s.hide_trans_tip = on)),
+                    "game-mode" => Ok(self.settings(|s| s.game_mode = on)),
                     _ => Err(anyhow!("unknown settings key {key}")),
                 }
+            }
+            "set-udp-port" => {
+                let port: u16 = f.get(1).copied().unwrap_or("0").trim().parse().unwrap_or(0);
+                net::set_bind_port(port);
+                Ok(self.settings(|s| s.udp_port = port))
             }
             "set-name" => Ok(self.settings(|s| s.name = clean(f.get(1).copied().unwrap_or("")))),
             "set-language" => Ok(self.settings(|s| s.language = crate::i18n::LangPref::parse(f.get(1).copied().unwrap_or("")))),
@@ -1987,7 +1994,7 @@ impl Node {
         out += &format!("me\t{}\t{}\n", sh.me, sh.opts.service as u8);
         let s = &st.settings;
         out += &format!(
-            "settings\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "settings\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             s.shown_name(),
             s.name,
             s.public_relays as u8,
@@ -1999,6 +2006,8 @@ impl Node {
             s.host_only as u8,
             s.theme.as_str(),
             s.hide_trans_tip as u8,
+            s.game_mode as u8,
+            s.udp_port,
         );
         // In the order of the list. home: the primary, answering; pdown: the
         // primary, not answering (the 4th field: the relay with the shortest
@@ -3131,12 +3140,14 @@ async fn serve_desktop(sh: Arc<Shared>, conn: Connection, floor: crate::cc::Floo
     };
     log!("{name} ({}) controls this computer now", device.fmt_short());
     sh.changed();
+    let mut pipe = sh.opts.pipe;
+    pipe.game_mode = sh.st.lock().unwrap().settings.game_mode;
     let r = host::session(
         conn.clone(),
         send,
         recv,
         hello.0,
-        sh.opts.pipe,
+        pipe,
         sh.opts.service,
         device.to_string(),
         name.clone(),

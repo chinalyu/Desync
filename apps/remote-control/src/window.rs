@@ -18,15 +18,16 @@ use std::{
         Arc, LazyLock, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicIsize, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use anyhow::{Result, bail};
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{
-            BLACK_BRUSH, GetMonitorInfoW, GetStockObject, HBRUSH, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-            MonitorFromWindow, ScreenToClient,
+            BLACK_BRUSH, ClientToScreen, GetMonitorInfoW, GetStockObject, HBRUSH, InvalidateRect,
+            MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ScreenToClient,
         },
         System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
         UI::{
@@ -103,6 +104,10 @@ const WM_APP_RELEASE: u32 = WM_APP + 1;
 const WM_APP_CURSOR: u32 = WM_APP + 2;
 /// Posted by `toggle_fullscreen()` when called off the UI thread.
 const WM_APP_FULLSCREEN: u32 = WM_APP + 3;
+/// Posted to toggle FPS relative mouse lock on the UI thread.
+const WM_APP_FPS_MOUSE: u32 = WM_APP + 4;
+const FPS_TIMER_ID: usize = 0x4650;
+static FPS_MOUSE: AtomicBool = AtomicBool::new(false);
 /// Maximum cached cursor images kept on the viewer (LRU).
 const MAX_CURSORS: usize = 512;
 
@@ -172,6 +177,10 @@ thread_local! {
     static MIDDLE_DRAG: Cell<Option<(i32, i32, f64, f64)>> = const { Cell::new(None) };
     /// Bitmask of mouse buttons (`1 << button`) currently held down on the host.
     static HELD_BUTTONS: Cell<u8> = const { Cell::new(0) };
+    /// Screen-space center point used to ignore synthetic `SetCursorPos` moves in FPS mode.
+    static FPS_CENTER: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
+    /// Accumulated FPS relative delta `(dx, dy, last_send, timer_armed)` for 8 ms packing.
+    static FPS_DELTA: Cell<(i32, i32, Option<Instant>, bool)> = const { Cell::new((0, 0, None, false)) };
     /// Cursors built from the host's images, by id (`(scaled_w, scaled_h, HCURSOR)`).
     static BUILT: RefCell<HashMap<u32, (u16, u16, HCURSOR)>> = RefCell::default();
 }
@@ -805,8 +814,80 @@ fn release_mouse_capture() {
     RELEASING_CAPTURE.set(false);
 }
 
+pub fn fps_mouse() -> bool {
+    FPS_MOUSE.load(Ordering::Relaxed)
+}
+
+pub fn toggle_fps_mouse() {
+    let w = hwnd();
+    if !w.0.is_null() {
+        unsafe {
+            let _ = PostMessageW(Some(w), WM_APP_FPS_MOUSE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+fn center_fps_cursor(pic: HWND) {
+    let mut c = RECT::default();
+    unsafe {
+        if GetClientRect(pic, &mut c).is_ok() {
+            let mut tl = POINT { x: c.left, y: c.top };
+            let mut br = POINT { x: c.right, y: c.bottom };
+            let _ = ClientToScreen(pic, &mut tl);
+            let _ = ClientToScreen(pic, &mut br);
+            let clip = RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y };
+            let _ = ClipCursor(Some(&clip));
+            let cx = (tl.x + br.x) / 2;
+            let cy = (tl.y + br.y) / 2;
+            FPS_CENTER.set(Some((cx, cy)));
+            let _ = SetCursorPos(cx, cy);
+        }
+    }
+}
+
+fn flush_fps_delta() {
+    let (dx, dy, _, armed) = FPS_DELTA.get();
+    if dx != 0 || dy != 0 {
+        let sx = dx.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+        let sy = dy.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+        send(Msg::MouseDelta { dx: sx, dy: sy });
+        FPS_DELTA.set((0, 0, Some(Instant::now()), armed));
+    }
+}
+
+fn set_fps_mouse(on: bool) {
+    let pic = picture();
+    let enable = on && active();
+    let prev = FPS_MOUSE.swap(enable, Ordering::Relaxed);
+    if enable {
+        center_fps_cursor(pic);
+        if !prev {
+            log!("FPS relative mouse lock enabled");
+        }
+    } else {
+        flush_fps_delta();
+        let (_, _, _, armed) = FPS_DELTA.get();
+        if armed && !pic.0.is_null() {
+            unsafe {
+                let _ = KillTimer(Some(pic), FPS_TIMER_ID);
+            }
+        }
+        FPS_CENTER.set(None);
+        FPS_DELTA.set((0, 0, None, false));
+        unsafe {
+            let _ = ClipCursor(None);
+        }
+        if prev {
+            log!("FPS relative mouse lock disabled");
+        }
+    }
+    show_title(hwnd());
+    refresh_cursor(pic);
+}
+
 /// Ctrl+Alt+Shift+Z: the host lets go of everything, the local system gets keys and mouse back.
 fn release() {
+    set_fps_mouse(false);
     MIDDLE_DRAG.set(None);
     HELD_BUTTONS.set(0);
     if let Some(s) = STATE.get() {
@@ -943,6 +1024,12 @@ fn set_cursor(lparam: LPARAM) -> bool {
     if (lparam.0 & 0xffff) as u32 != HTCLIENT || local || crate::toolbar::has_modal_popup() || crate::toolbar::has_popup() {
         return false;
     }
+    if fps_mouse() {
+        unsafe {
+            SetCursor(None);
+        }
+        return true;
+    }
     let (res, to_destroy) = remote_hcursor();
     let handled = match res {
         Some(h) => {
@@ -1025,6 +1112,12 @@ fn hook_key(kb: &KBDLLHOOKSTRUCT) -> bool {
             }
             true
         }
+        Route::FpsMouse => {
+            unsafe {
+                let _ = PostMessageW(Some(hwnd), WM_APP_FPS_MOUSE, WPARAM(0), LPARAM(0));
+            }
+            true
+        }
     }
 }
 
@@ -1074,8 +1167,55 @@ fn middle_drag_move(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> bool {
     true
 }
 
+fn fps_mouse_move(hwnd: HWND) {
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt) }.is_err() {
+        return;
+    }
+    let Some((cx, cy)) = FPS_CENTER.get() else {
+        center_fps_cursor(hwnd);
+        return;
+    };
+    if pt.x == cx && pt.y == cy {
+        return;
+    }
+    let dx = pt.x - cx;
+    let dy = pt.y - cy;
+    unsafe {
+        let _ = SetCursorPos(cx, cy);
+    }
+    let (acc_x, acc_y, last, armed) = FPS_DELTA.get();
+    let nx = acc_x + dx;
+    let ny = acc_y + dy;
+    let due = last.is_none_or(|t| t.elapsed() >= Duration::from_millis(8));
+    if due {
+        if nx != 0 || ny != 0 {
+            let sx = nx.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+            let sy = ny.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+            send(Msg::MouseDelta { dx: sx, dy: sy });
+        }
+        if armed {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), FPS_TIMER_ID);
+            }
+        }
+        FPS_DELTA.set((0, 0, Some(Instant::now()), false));
+    } else {
+        if !armed {
+            unsafe {
+                let _ = SetTimer(Some(hwnd), FPS_TIMER_ID, 8, None);
+            }
+        }
+        FPS_DELTA.set((nx, ny, last, true));
+    }
+}
+
 fn mouse_move(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     if !active() || crate::toolbar::has_popup() {
+        return;
+    }
+    if fps_mouse() {
+        fps_mouse_move(hwnd);
         return;
     }
     if middle_drag_move(hwnd, wparam, lparam) {
@@ -1350,6 +1490,7 @@ unsafe extern "system" fn picture_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
         }
         WM_SETFOCUS => install_hook(),
         WM_KILLFOCUS => {
+            set_fps_mouse(false);
             MIDDLE_DRAG.set(None);
             HELD_BUTTONS.set(0);
             send(Msg::ReleaseAll);
@@ -1383,6 +1524,22 @@ unsafe extern "system" fn picture_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 std::mem::take(&mut c.evicted)
             };
             destroy_cursors(drain_evicted_built(&leftover));
+        }
+        WM_TIMER => {
+            if wparam.0 == FPS_TIMER_ID {
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), FPS_TIMER_ID);
+                }
+                let (dx, dy, last, _) = FPS_DELTA.get();
+                if dx != 0 || dy != 0 {
+                    let sx = dx.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                    let sy = dy.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                    send(Msg::MouseDelta { dx: sx, dy: sy });
+                    FPS_DELTA.set((0, 0, Some(Instant::now()), false));
+                } else {
+                    FPS_DELTA.set((0, 0, last, false));
+                }
+            }
         }
         WM_ERASEBKGND => return LRESULT(1),
         _ => return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
@@ -1514,6 +1671,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         },
         WM_APP_RELEASE => release(),
         WM_APP_FULLSCREEN => toggle_fullscreen_on_ui(hwnd),
+        WM_APP_FPS_MOUSE => set_fps_mouse(!fps_mouse()),
         WM_SIZE => {
             if wparam.0 == SIZE_MINIMIZED as usize {
                 crate::toolbar::dismiss();

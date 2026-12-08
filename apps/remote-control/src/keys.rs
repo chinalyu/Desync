@@ -52,6 +52,8 @@ pub enum Route {
     Drop,
     Quit,
     Release,
+    /// Ctrl+Alt+Shift+F: toggle relative FPS mouse lock.
+    FpsMouse,
     /// Ctrl+Alt+End: ask the host for Ctrl+Alt+Del.
     Sas,
     Monitor(MonitorKey),
@@ -94,6 +96,7 @@ impl KeyRouter {
             match vk {
                 VK_Q => return Route::Quit,
                 VK_Z => return Route::Release,
+                0x46 => return Route::FpsMouse,
                 _ => {}
             }
             if let Some(m) = monitor_key(vk) {

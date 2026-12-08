@@ -75,6 +75,8 @@ pub struct PipeConfig {
     pub hevc: bool,
     /// The viewer decodes and draws HEVC 4:4:4 (its 文字清晰 choice can be met).
     pub viewer444: bool,
+    /// Game mode: force 4:2:0, CBR, short GOP, max 60 fps, fastest GPU preset.
+    pub game_mode: bool,
 }
 
 pub struct PipeShared {
@@ -1131,7 +1133,7 @@ fn stream(
     let ((w, h), fps) = auto.pick(quality, full, full_fps);
     tx.configure(fps, max_bps as f64);
     // The shader that makes the 4:4:4 picture does not turn it.
-    let mut can444 = cfg.viewer444 && !quirks.no_hevc && !quirks.no_444 && cap.rotation == 0 && can_encode_444(gpu);
+    let mut can444 = !cfg.game_mode && cfg.viewer444 && !quirks.no_hevc && !quirks.no_444 && cap.rotation == 0 && can_encode_444(gpu);
     let yuv444 = can444 && quality.yuv444;
     // Mid-session (another picture) at the rate the link carries, not the
     // highest: the encoder's first frame is a key frame.

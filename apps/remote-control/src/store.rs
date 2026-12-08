@@ -273,6 +273,10 @@ pub struct Settings {
     pub host_only: bool,
     /// User dismissed the lobby banner suggesting enabling Windows transparency effects.
     pub hide_trans_tip: bool,
+    /// Game mode: force 4:2:0 CBR, shorter GOP, max 60 fps, and fastest GPU preset.
+    pub game_mode: bool,
+    /// Optional fixed UDP bind port (`0` = automatic).
+    pub udp_port: u16,
 }
 
 /// Default self-hosted relay codes baked into Desync:
@@ -297,6 +301,8 @@ impl Default for Settings {
             theme: crate::theme::ThemePref::Auto,
             host_only: false,
             hide_trans_tip: false,
+            game_mode: false,
+            udp_port: 0,
         }
     }
 }
@@ -328,6 +334,8 @@ impl Settings {
                     Some(("theme", v)) => s.theme = crate::theme::ThemePref::parse(v),
                     Some(("host_only", v)) => s.host_only = v.trim() == "1",
                     Some(("hide_trans_tip", v)) => s.hide_trans_tip = v.trim() == "1",
+                    Some(("game_mode", v)) => s.game_mode = v.trim() == "1",
+                    Some(("udp_port", v)) => s.udp_port = v.trim().parse().unwrap_or(0),
                     _ => {}
                 }
             }
@@ -343,7 +351,7 @@ impl Settings {
         }
         text += &format!("relay_primary={}\n", self.primary as u8);
         text += &format!(
-            "public_relays={}\nlan_visible={}\nboot_online={}\nlock_control={}\nstay_awake={}\nlanguage={}\ntheme={}\nhost_only={}\nhide_trans_tip={}\n",
+            "public_relays={}\nlan_visible={}\nboot_online={}\nlock_control={}\nstay_awake={}\nlanguage={}\ntheme={}\nhost_only={}\nhide_trans_tip={}\ngame_mode={}\nudp_port={}\n",
             self.public_relays as u8,
             self.lan_visible as u8,
             self.boot_online as u8,
@@ -353,6 +361,8 @@ impl Settings {
             self.theme.as_str(),
             self.host_only as u8,
             self.hide_trans_tip as u8,
+            self.game_mode as u8,
+            self.udp_port,
         );
         write_atomic(path, text.as_bytes())
     }
@@ -527,6 +537,8 @@ mod tests {
             theme: crate::theme::ThemePref::Light,
             host_only: true,
             hide_trans_tip: true,
+            game_mode: true,
+            udp_port: 51820,
         };
         s.save(&p).unwrap();
         assert_eq!(Settings::load(&p), s);

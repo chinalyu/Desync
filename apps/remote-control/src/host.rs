@@ -118,9 +118,11 @@ impl HostArgs {
                 scenario_hint: !self.no_hints,
                 yuv444: false,
                 allow_untrusted_hevc: false,
+                gop_frames: None,
             },
             hevc: self.codec == "auto",
             viewer444: false,
+            game_mode: false,
         }
     }
 }
@@ -244,7 +246,13 @@ async fn stream(
     floor: crate::cc::Floor,
 ) -> Result<()> {
     let hevc = cfg.hevc && hello.caps & CAN_HEVC != 0;
-    let cfg = PipeConfig { hevc, viewer444: hevc && hello.caps & CAN_HEVC444 != 0, ..cfg };
+    let mut cfg = PipeConfig { hevc, viewer444: !cfg.game_mode && hevc && hello.caps & CAN_HEVC444 != 0, ..cfg };
+    if cfg.game_mode {
+        cfg.max_fps = cfg.max_fps.min(60);
+        cfg.enc.yuv444 = false;
+        cfg.enc.speed = Some(0);
+        cfg.enc.gop_frames = Some(120);
+    }
     let sh = Arc::new(PipeShared::default());
     *sh.quality.lock().unwrap() = hello.quality;
     let vdisp_hello = hello.vdisplay;

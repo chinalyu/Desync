@@ -600,6 +600,7 @@ pub struct App {
     /// The name in the settings while it is edited.
     name: String,
     saved: Option<Instant>,
+    udp_port_buf: String,
     adding_relay: bool,
     relay_paste: String,
     relay_probe_at: Option<Instant>,
@@ -654,6 +655,7 @@ pub fn run(b: Backend, hidden: bool) -> anyhow::Result<()> {
                 confirm: None,
                 name: String::new(),
                 saved: None,
+                udp_port_buf: String::new(),
                 adding_relay: false,
                 relay_paste: String::new(),
                 update_later: false,
@@ -5750,6 +5752,40 @@ impl App {
                 .show(ui, |ui| {
                     if switch(ui, &mut lan, true, lan_title).changed() {
                         b.act(&format!("set\tlan\t{}", lan as u8));
+                    }
+                });
+            let mut game_mode = snap.game_mode;
+            let game_title = tr("游戏模式（低延迟编码）", "Game Mode (Low-Latency Encoding)");
+            Item::new(Lead::Icon(ic::BOLT), game_title)
+                .desc(tr(
+                    "强制 4:2:0 CBR、短 GOP、最高 60 帧与最低 GPU 占用预设",
+                    "Force 4:2:0 CBR, short GOP, max 60 fps & fastest GPU preset",
+                ))
+                .show(ui, |ui| {
+                    if switch(ui, &mut game_mode, true, game_title).changed() {
+                        b.act(&format!("set\tgame-mode\t{}", game_mode as u8));
+                    }
+                });
+            let udp_buf = &mut self.udp_port_buf;
+            Item::new(Lead::Icon(ic::GLOBE), tr("自定义 UDP 端口", "Custom UDP Port"))
+                .desc(tr(
+                    "固定本机被控 UDP 监听端口（0 为自动，修改后重启生效，便于路由器端口映射）",
+                    "Fixed UDP listen port (0 = auto, restart to apply, for router port forwarding)",
+                ))
+                .right_width(180.0)
+                .show(ui, |ui| {
+                    let edit = TextEdit::singleline(udp_buf).hint_text(RichText::new("0").color(pal().text3));
+                    let e = set_field(ui, edit, vec2(110.0, 32.0), 5, font(14.0), true);
+                    let current_str = snap.udp_port.to_string();
+                    if !e.has_focus() && !e.lost_focus() && *udp_buf != current_str {
+                        udp_buf.clone_from(&current_str);
+                    }
+                    if e.lost_focus() {
+                        let parsed: u16 = udp_buf.trim().parse().unwrap_or(0);
+                        *udp_buf = parsed.to_string();
+                        if parsed != snap.udp_port {
+                            b.act(&format!("set-udp-port\t{parsed}"));
+                        }
                     }
                 });
             let check_desc: String = if let Some(what) = &check_fixing {
