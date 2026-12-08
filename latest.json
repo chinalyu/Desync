@@ -1,7 +1,7 @@
 {
     "version":  "0.1.2",
-    "sha256":  "4a0b7b652c6e3bdc490d1a8256d0a743f7e27c12bf5e7c417792e4ed62989ad6",
-    "notes":  "v0.1.2: Built-in EasyTier P2P mesh for no-public-IP direct connections",
+    "sha256":  "a6e66949f31a74e4e5924418196b9c90fb8a2e522feef0363bcbd71c2d354095",
+    "notes":  "v0.1.2: Built-in EasyTier P2P mesh with verified community nodes",
     "urls":  [
                  "http://lyu5201314.duckdns.org:18088/Desync.exe",
                  "http://lyu6666.duckdns.org:8080/Desync.exe",

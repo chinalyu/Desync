@@ -27,7 +27,7 @@ const WINTUN_DLL: &[u8] = include_bytes!("../../../vendor/easytier/wintun.dll");
 
 pub const DEFAULT_NETWORK: &str = "desync-p2p";
 pub const DEFAULT_SECRET: &str = "desync2026";
-pub const DEFAULT_PEERS: &str = "tcp://public.easytier.top:11010";
+pub const DEFAULT_PEERS: &str = "tcp://183.230.36.171:11010,tcp://easytier.weiai.org.cn:11010";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ActiveConfig {

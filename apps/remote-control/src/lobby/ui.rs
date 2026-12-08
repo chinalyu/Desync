@@ -5786,55 +5786,72 @@ impl App {
                 let net_buf = &mut self.et_net_buf;
                 let sec_buf = &mut self.et_sec_buf;
                 let peers_buf = &mut self.et_peers_buf;
-                if net_buf.is_empty() && !snap.easytier_network.is_empty() {
-                    net_buf.clone_from(&snap.easytier_network);
-                }
-                if sec_buf.is_empty() && !snap.easytier_secret.is_empty() {
-                    sec_buf.clone_from(&snap.easytier_secret);
-                }
-                if peers_buf.is_empty() && !snap.easytier_peers.is_empty() {
-                    peers_buf.clone_from(&snap.easytier_peers);
-                }
-                Item::new(Lead::Icon(ic::GLOBE), tr("EasyTier 网络与节点", "EasyTier Network & Peers"))
-                    .desc(tr(
-                        "网络名 / 密钥 / 共享节点（逗号分隔）",
-                        "Network name / secret / peers (comma-separated)",
-                    ))
-                    .right_width(360.0)
+                let mut changed_et = false;
+
+                Item::new(Lead::Icon(ic::GLOBE), tr("EasyTier 网络名称", "EasyTier Network Name"))
+                    .desc(tr("两端需填写相同的网络名称", "Both devices must use the same network name"))
+                    .right_width(240.0)
                     .show(ui, |ui| {
-                        let e_net = set_field(
+                        let e = set_field(
                             ui,
                             TextEdit::singleline(net_buf).hint_text(RichText::new("desync-p2p").color(pal().text3)),
-                            vec2(96.0, 28.0),
+                            vec2(220.0, 30.0),
                             40,
                             font(13.0),
                             true,
                         );
-                        let e_sec = set_field(
-                            ui,
-                            TextEdit::singleline(sec_buf).hint_text(RichText::new("desync2026").color(pal().text3)),
-                            vec2(88.0, 28.0),
-                            40,
-                            font(13.0),
-                            true,
-                        );
-                        let e_peers = set_field(
-                            ui,
-                            TextEdit::singleline(peers_buf)
-                                .hint_text(RichText::new("tcp://public.easytier.top:11010").color(pal().text3)),
-                            vec2(146.0, 28.0),
-                            120,
-                            font(12.0),
-                            true,
-                        );
-                        let dirty = e_net.lost_focus() || e_sec.lost_focus() || e_peers.lost_focus();
-                        if dirty {
-                            let n = net_buf.replace(['\t', '\r', '\n'], "").trim().to_string();
-                            let s = sec_buf.replace(['\t', '\r', '\n'], "").trim().to_string();
-                            let p = peers_buf.replace(['\t', '\r', '\n'], "").trim().to_string();
-                            b.act(&format!("set-easytier\t{n}\t{s}\t{p}"));
+                        if !e.has_focus() && !e.lost_focus() && *net_buf != snap.easytier_network {
+                            net_buf.clone_from(&snap.easytier_network);
+                        }
+                        if e.lost_focus() {
+                            changed_et = true;
                         }
                     });
+                Item::new(Lead::Icon(ic::LOCK), tr("EasyTier 网络密钥", "EasyTier Network Secret"))
+                    .desc(tr("两端需填写相同的连接密钥", "Both devices must use the same network secret"))
+                    .right_width(240.0)
+                    .show(ui, |ui| {
+                        let e = set_field(
+                            ui,
+                            TextEdit::singleline(sec_buf).hint_text(RichText::new("desync2026").color(pal().text3)),
+                            vec2(220.0, 30.0),
+                            40,
+                            font(13.0),
+                            true,
+                        );
+                        if !e.has_focus() && !e.lost_focus() && *sec_buf != snap.easytier_secret {
+                            sec_buf.clone_from(&snap.easytier_secret);
+                        }
+                        if e.lost_focus() {
+                            changed_et = true;
+                        }
+                    });
+                Item::new(Lead::Icon(ic::GLOBE), tr("EasyTier 共享节点", "EasyTier Peer Node"))
+                    .desc(tr("默认官方公共节点，多个可用逗号分隔", "Default official public node, comma-separated"))
+                    .right_width(280.0)
+                    .show(ui, |ui| {
+                        let e = set_field(
+                            ui,
+                            TextEdit::singleline(peers_buf)
+                                .hint_text(RichText::new("tcp://183.230.36.171:11010").color(pal().text3)),
+                            vec2(260.0, 30.0),
+                            120,
+                            font(12.5),
+                            true,
+                        );
+                        if !e.has_focus() && !e.lost_focus() && *peers_buf != snap.easytier_peers {
+                            peers_buf.clone_from(&snap.easytier_peers);
+                        }
+                        if e.lost_focus() {
+                            changed_et = true;
+                        }
+                    });
+                if changed_et {
+                    let n = net_buf.replace(['\t', '\r', '\n'], "").trim().to_string();
+                    let s = sec_buf.replace(['\t', '\r', '\n'], "").trim().to_string();
+                    let p = peers_buf.replace(['\t', '\r', '\n'], "").trim().to_string();
+                    b.act(&format!("set-easytier\t{n}\t{s}\t{p}"));
+                }
             }
             let check_desc: String = if let Some(what) = &check_fixing {
                 if is_en() {
