@@ -97,16 +97,24 @@ pub fn set_primary(relay: Vec<RelayUrl>) {
 
 /// An endpoint for dialing one session or terminal (the viewer, `exec`).
 pub async fn endpoint(secret: SecretKey, relays: &Relays, ip: bool) -> Result<Endpoint> {
-    bind(secret, relays, ip, transport_config()).await
+    bind(secret, relays, ip, transport_config(), 0).await
 }
 
 /// The node's long-lived endpoint: lobby links, and the host side of sessions.
 pub async fn node_endpoint(secret: SecretKey, relays: &Relays) -> Result<Endpoint> {
-    bind(secret, relays, true, meet_transport_config()).await
+    let port = BIND_PORT.load(Ordering::Relaxed);
+    match bind(secret.clone(), relays, true, meet_transport_config(), port).await {
+        Ok(ep) => Ok(ep),
+        Err(e) if port > 0 => {
+            log!("node: bind UDP port {port} failed ({e:#}); falling back to auto port");
+            bind(secret, relays, true, meet_transport_config(), 0).await
+        }
+        Err(e) => Err(e),
+    }
 }
 
-async fn bind(secret: SecretKey, relays: &Relays, ip: bool, transport: QuicTransportConfig) -> Result<Endpoint> {
-    let mut b = builder(secret, &[ALPN, crate::meet::ALPN, crate::term::ALPN], transport);
+async fn bind(secret: SecretKey, relays: &Relays, ip: bool, transport: QuicTransportConfig, port: u16) -> Result<Endpoint> {
+    let mut b = builder(secret, &[ALPN, crate::meet::ALPN, crate::term::ALPN], transport, port);
     // No relay of its own: an empty map, not RelayMode::Disabled, which
     // would also refuse the other side's relay named in a connection code.
     let map = relays.map().unwrap_or_else(iroh::RelayMap::empty);
@@ -117,14 +125,13 @@ async fn bind(secret: SecretKey, relays: &Relays, ip: bool, transport: QuicTrans
     b.bind().await.map_err(|e| anyhow!("bind: {e:#}"))
 }
 
-fn builder(secret: SecretKey, alpns: &[&[u8]], transport: QuicTransportConfig) -> iroh::endpoint::Builder {
+fn builder(secret: SecretKey, alpns: &[&[u8]], transport: QuicTransportConfig, port: u16) -> iroh::endpoint::Builder {
     let b = Endpoint::builder(presets::Minimal)
         .secret_key(secret)
         .alpns(alpns.iter().map(|a| a.to_vec()).collect())
         .transport_config(transport)
         .ca_tls_config(rc_relay::tls::ca())
         .path_selector(Arc::new(rc_proto::select::Prefer::new(is_public)));
-    let port = BIND_PORT.load(Ordering::Relaxed);
     match ipv6_detour() {
         Some(src) => {
             log!("IPv6 to the internet leaves from {src}, not a public address of this computer (a gateway in between, such as a proxy router): no IPv6 for direct connections");
@@ -133,6 +140,7 @@ fn builder(secret: SecretKey, alpns: &[&[u8]], transport: QuicTransportConfig) -
                 .expect("valid bind address")
         }
         None if port > 0 => b
+            .clear_ip_transports()
             .bind_addr(SocketAddr::from(([0, 0, 0, 0], port)))
             .expect("valid bind address"),
         None => b,
