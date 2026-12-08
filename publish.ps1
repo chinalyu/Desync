@@ -33,7 +33,7 @@ $Manifest = [ordered]@{
     sha256  = $Sha256
     notes   = $Notes
     urls    = @(
-        "http://lyu5201314.duckdns.org:8080/Desync.exe",
+        "http://lyu5201314.duckdns.org:18088/Desync.exe",
         "http://lyu6666.duckdns.org:8080/Desync.exe",
         "http://178.219.5.32:8080/Desync.exe"
     )

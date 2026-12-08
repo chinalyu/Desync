@@ -65,7 +65,7 @@ pub struct ApplyUpdateArgs {
 
 pub fn manifest_urls() -> Vec<String> {
     vec![
-        "http://lyu5201314.duckdns.org:8080/latest.json".to_string(),
+        "http://lyu5201314.duckdns.org:18088/latest.json".to_string(),
         "http://lyu6666.duckdns.org:8080/latest.json".to_string(),
         "http://178.219.5.32:8080/latest.json".to_string(),
     ]
