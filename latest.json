@@ -1,0 +1,23 @@
+{
+    "version":  "0.1.2",
+    "sha256":  "4a0b7b652c6e3bdc490d1a8256d0a743f7e27c12bf5e7c417792e4ed62989ad6",
+    "notes":  "v0.1.2: Built-in EasyTier P2P mesh for no-public-IP direct connections",
+    "urls":  [
+                 "http://lyu5201314.duckdns.org:18088/Desync.exe",
+                 "http://lyu6666.duckdns.org:8080/Desync.exe",
+                 "http://178.219.5.32:8080/Desync.exe"
+             ],
+    "sig":  "",
+    "android":  {
+                    "version":  "0.1.0",
+                    "code":  1000,
+                    "sha256":  "4fb640816f6ba9556d3203efc5712327cf550e2d07100f74e17da2bc234c5e11",
+                    "size":  7442560,
+                    "notes":  "Desync Android release",
+                    "urls":  [
+                                 "http://lyu5201314.duckdns.org:18088/Desync.apk",
+                                 "http://lyu6666.duckdns.org:8080/Desync.apk",
+                                 "http://178.219.5.32:8080/Desync.apk"
+                             ]
+                }
+}
