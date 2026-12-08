@@ -300,6 +300,7 @@ struct Shared {
     fallback_wake: Notify,
     /// Host virtual display manager (present when `opts.manage_vdisplays` is true).
     vdisplay: Option<crate::vdisplay::VirtualDisplayManager>,
+    easytier: Mutex<crate::easytier::EasyTierManager>,
 }
 
 #[derive(Clone)]
@@ -1646,6 +1647,7 @@ impl Node {
                 None,
             )
         });
+        let easytier_dir = opts.key.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
         let sh = Arc::new(Shared { opts, secret, me, ep: std::sync::RwLock::new(ep.clone()), st: Mutex::new(st), repaint: Mutex::default(), rt: tokio::runtime::Handle::current(),
             detoured: detoured.into(),
             meets: Mutex::default(),
@@ -1659,7 +1661,17 @@ impl Node {
             fallback: Default::default(),
             fallback_wake: Notify::new(),
             vdisplay,
+            easytier: Mutex::new(crate::easytier::EasyTierManager::new(&easytier_dir)),
         });
+        if !cfg!(test) {
+            let s = sh.st.lock().unwrap().settings.clone();
+            sh.easytier.lock().unwrap().sync(
+                s.easytier_enabled,
+                &s.easytier_network,
+                &s.easytier_secret,
+                &s.easytier_peers,
+            );
+        }
         if let Some(vd) = &sh.vdisplay {
             let weak = Arc::downgrade(&sh);
             vd.set_on_change(Arc::new(move || {
@@ -1889,8 +1901,19 @@ impl Node {
                     "host-only" => Ok(self.settings(|s| s.host_only = on)),
                     "hide-trans-tip" => Ok(self.settings(|s| s.hide_trans_tip = on)),
                     "game-mode" => Ok(self.settings(|s| s.game_mode = on)),
+                    "easytier" => Ok(self.settings(|s| s.easytier_enabled = on)),
                     _ => Err(anyhow!("unknown settings key {key}")),
                 }
+            }
+            "set-easytier" => {
+                let net = clean(f.get(1).copied().unwrap_or(""));
+                let sec = clean(f.get(2).copied().unwrap_or(""));
+                let peers = clean(f.get(3).copied().unwrap_or(""));
+                Ok(self.settings(|s| {
+                    s.easytier_network = net;
+                    s.easytier_secret = sec;
+                    s.easytier_peers = peers;
+                }))
             }
             "set-udp-port" => {
                 let port: u16 = f.get(1).copied().unwrap_or("0").trim().parse().unwrap_or(0);
@@ -1994,7 +2017,7 @@ impl Node {
         out += &format!("me\t{}\t{}\n", sh.me, sh.opts.service as u8);
         let s = &st.settings;
         out += &format!(
-            "settings\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "settings\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             s.shown_name(),
             s.name,
             s.public_relays as u8,
@@ -2008,6 +2031,10 @@ impl Node {
             s.hide_trans_tip as u8,
             s.game_mode as u8,
             s.udp_port,
+            s.easytier_enabled as u8,
+            s.easytier_network,
+            s.easytier_secret,
+            s.easytier_peers,
         );
         // In the order of the list. home: the primary, answering; pdown: the
         // primary, not answering (the 4th field: the relay with the shortest
@@ -2457,6 +2484,16 @@ impl Node {
             log!("set auto start: {e:#}");
         }
         self.sh.settings_changed(&mut st, before);
+        let et = (
+            st.settings.easytier_enabled,
+            st.settings.easytier_network.clone(),
+            st.settings.easytier_secret.clone(),
+            st.settings.easytier_peers.clone(),
+        );
+        drop(st);
+        if !cfg!(test) {
+            self.sh.easytier.lock().unwrap().sync(et.0, &et.1, &et.2, &et.3);
+        }
         String::new()
     }
 }

@@ -20,6 +20,7 @@ mod decode;
 mod desktop;
 mod discovery;
 mod doctor;
+mod easytier;
 mod encode;
 mod gdi;
 mod enctest;

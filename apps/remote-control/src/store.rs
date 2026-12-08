@@ -277,6 +277,11 @@ pub struct Settings {
     pub game_mode: bool,
     /// Optional fixed UDP bind port (`0` = automatic).
     pub udp_port: u16,
+    /// Built-in EasyTier virtual LAN P2P mesh toggle.
+    pub easytier_enabled: bool,
+    pub easytier_network: String,
+    pub easytier_secret: String,
+    pub easytier_peers: String,
 }
 
 /// Default self-hosted relay codes baked into Desync:
@@ -303,6 +308,10 @@ impl Default for Settings {
             hide_trans_tip: false,
             game_mode: false,
             udp_port: 0,
+            easytier_enabled: false,
+            easytier_network: crate::easytier::DEFAULT_NETWORK.to_string(),
+            easytier_secret: crate::easytier::DEFAULT_SECRET.to_string(),
+            easytier_peers: crate::easytier::DEFAULT_PEERS.to_string(),
         }
     }
 }
@@ -336,6 +345,10 @@ impl Settings {
                     Some(("hide_trans_tip", v)) => s.hide_trans_tip = v.trim() == "1",
                     Some(("game_mode", v)) => s.game_mode = v.trim() == "1",
                     Some(("udp_port", v)) => s.udp_port = v.trim().parse().unwrap_or(0),
+                    Some(("easytier_enabled", v)) => s.easytier_enabled = v.trim() == "1",
+                    Some(("easytier_network", v)) => s.easytier_network = clean(v),
+                    Some(("easytier_secret", v)) => s.easytier_secret = clean(v),
+                    Some(("easytier_peers", v)) => s.easytier_peers = clean(v),
                     _ => {}
                 }
             }
@@ -351,7 +364,7 @@ impl Settings {
         }
         text += &format!("relay_primary={}\n", self.primary as u8);
         text += &format!(
-            "public_relays={}\nlan_visible={}\nboot_online={}\nlock_control={}\nstay_awake={}\nlanguage={}\ntheme={}\nhost_only={}\nhide_trans_tip={}\ngame_mode={}\nudp_port={}\n",
+            "public_relays={}\nlan_visible={}\nboot_online={}\nlock_control={}\nstay_awake={}\nlanguage={}\ntheme={}\nhost_only={}\nhide_trans_tip={}\ngame_mode={}\nudp_port={}\neasytier_enabled={}\neasytier_network={}\neasytier_secret={}\neasytier_peers={}\n",
             self.public_relays as u8,
             self.lan_visible as u8,
             self.boot_online as u8,
@@ -363,6 +376,10 @@ impl Settings {
             self.hide_trans_tip as u8,
             self.game_mode as u8,
             self.udp_port,
+            self.easytier_enabled as u8,
+            clean(&self.easytier_network),
+            clean(&self.easytier_secret),
+            clean(&self.easytier_peers),
         );
         write_atomic(path, text.as_bytes())
     }
@@ -539,6 +556,10 @@ mod tests {
             hide_trans_tip: true,
             game_mode: true,
             udp_port: 51820,
+            easytier_enabled: true,
+            easytier_network: "net-1".into(),
+            easytier_secret: "sec-1".into(),
+            easytier_peers: "tcp://1.2.3.4:11010".into(),
         };
         s.save(&p).unwrap();
         assert_eq!(Settings::load(&p), s);

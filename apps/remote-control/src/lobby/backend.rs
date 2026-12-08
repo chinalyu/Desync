@@ -41,6 +41,10 @@ pub struct Snap {
     pub hide_trans_tip: bool,
     pub game_mode: bool,
     pub udp_port: u16,
+    pub easytier_enabled: bool,
+    pub easytier_network: String,
+    pub easytier_secret: String,
+    pub easytier_peers: String,
     /// Own relays, tried in turn.
     pub relays: Vec<Relay>,
     pub hosting: Option<String>,
@@ -236,6 +240,10 @@ fn parse_snap(text: &str) -> (Snap, bool, bool) {
                 s.hide_trans_tip = on(11);
                 s.game_mode = on(12);
                 s.udp_port = g(13).parse().unwrap_or(0);
+                s.easytier_enabled = on(14);
+                s.easytier_network = g(15);
+                s.easytier_secret = g(16);
+                s.easytier_peers = g(17);
             }
             "relay" => s.relays.push(Relay { url: g(1), state: g(2), via: g(3), rtt_ms: g(4).parse().ok() }),
             "hosting" => s.hosting = Some(g(2)),

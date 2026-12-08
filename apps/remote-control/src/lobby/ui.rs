@@ -600,7 +600,9 @@ pub struct App {
     /// The name in the settings while it is edited.
     name: String,
     saved: Option<Instant>,
-    udp_port_buf: String,
+    et_net_buf: String,
+    et_sec_buf: String,
+    et_peers_buf: String,
     adding_relay: bool,
     relay_paste: String,
     relay_probe_at: Option<Instant>,
@@ -655,7 +657,9 @@ pub fn run(b: Backend, hidden: bool) -> anyhow::Result<()> {
                 confirm: None,
                 name: String::new(),
                 saved: None,
-                udp_port_buf: String::new(),
+                et_net_buf: String::new(),
+                et_sec_buf: String::new(),
+                et_peers_buf: String::new(),
                 adding_relay: false,
                 relay_paste: String::new(),
                 update_later: false,
@@ -5766,28 +5770,72 @@ impl App {
                         b.act(&format!("set\tgame-mode\t{}", game_mode as u8));
                     }
                 });
-            let udp_buf = &mut self.udp_port_buf;
-            Item::new(Lead::Icon(ic::GLOBE), tr("自定义 UDP 端口", "Custom UDP Port"))
+            let mut et_on = snap.easytier_enabled;
+            let et_title = tr("EasyTier 穿透组网（无公网直连）", "EasyTier P2P Mesh (No-Public-IP Direct)");
+            Item::new(Lead::Icon(ic::WIFI), et_title)
                 .desc(tr(
-                    "固定本机被控 UDP 监听端口（0 为自动，修改后重启生效，便于路由器端口映射）",
-                    "Fixed UDP listen port (0 = auto, restart to apply, for router port forwarding)",
+                    "内置 EasyTier 虚拟局域网，双方开启并加入同一网络名即可尝试对称 NAT 穿透直连（需后台服务权限）",
+                    "Built-in EasyTier virtual LAN for symmetric NAT P2P hole-punching (requires background service)",
                 ))
-                .right_width(180.0)
                 .show(ui, |ui| {
-                    let edit = TextEdit::singleline(udp_buf).hint_text(RichText::new("0").color(pal().text3));
-                    let e = set_field(ui, edit, vec2(110.0, 32.0), 5, font(14.0), true);
-                    let current_str = snap.udp_port.to_string();
-                    if !e.has_focus() && !e.lost_focus() && *udp_buf != current_str {
-                        udp_buf.clone_from(&current_str);
-                    }
-                    if e.lost_focus() {
-                        let parsed: u16 = udp_buf.trim().parse().unwrap_or(0);
-                        *udp_buf = parsed.to_string();
-                        if parsed != snap.udp_port {
-                            b.act(&format!("set-udp-port\t{parsed}"));
-                        }
+                    if switch(ui, &mut et_on, true, et_title).changed() {
+                        b.act(&format!("set\teasytier\t{}", et_on as u8));
                     }
                 });
+            if snap.easytier_enabled {
+                let net_buf = &mut self.et_net_buf;
+                let sec_buf = &mut self.et_sec_buf;
+                let peers_buf = &mut self.et_peers_buf;
+                if net_buf.is_empty() && !snap.easytier_network.is_empty() {
+                    net_buf.clone_from(&snap.easytier_network);
+                }
+                if sec_buf.is_empty() && !snap.easytier_secret.is_empty() {
+                    sec_buf.clone_from(&snap.easytier_secret);
+                }
+                if peers_buf.is_empty() && !snap.easytier_peers.is_empty() {
+                    peers_buf.clone_from(&snap.easytier_peers);
+                }
+                Item::new(Lead::Icon(ic::GLOBE), tr("EasyTier 网络与节点", "EasyTier Network & Peers"))
+                    .desc(tr(
+                        "网络名 / 密钥 / 共享节点（逗号分隔）",
+                        "Network name / secret / peers (comma-separated)",
+                    ))
+                    .right_width(360.0)
+                    .show(ui, |ui| {
+                        let e_net = set_field(
+                            ui,
+                            TextEdit::singleline(net_buf).hint_text(RichText::new("desync-p2p").color(pal().text3)),
+                            vec2(96.0, 28.0),
+                            40,
+                            font(13.0),
+                            true,
+                        );
+                        let e_sec = set_field(
+                            ui,
+                            TextEdit::singleline(sec_buf).hint_text(RichText::new("desync2026").color(pal().text3)),
+                            vec2(88.0, 28.0),
+                            40,
+                            font(13.0),
+                            true,
+                        );
+                        let e_peers = set_field(
+                            ui,
+                            TextEdit::singleline(peers_buf)
+                                .hint_text(RichText::new("tcp://public.easytier.top:11010").color(pal().text3)),
+                            vec2(146.0, 28.0),
+                            120,
+                            font(12.0),
+                            true,
+                        );
+                        let dirty = e_net.lost_focus() || e_sec.lost_focus() || e_peers.lost_focus();
+                        if dirty {
+                            let n = net_buf.replace(['\t', '\r', '\n'], "").trim().to_string();
+                            let s = sec_buf.replace(['\t', '\r', '\n'], "").trim().to_string();
+                            let p = peers_buf.replace(['\t', '\r', '\n'], "").trim().to_string();
+                            b.act(&format!("set-easytier\t{n}\t{s}\t{p}"));
+                        }
+                    });
+            }
             let check_desc: String = if let Some(what) = &check_fixing {
                 if is_en() {
                     format!("Applying fix: {what}…")
